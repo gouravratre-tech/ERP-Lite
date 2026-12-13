@@ -114,18 +114,7 @@
       bankBalances:   { label: 'Bank Balances',      icon: ICONS.bankBalances },
       gst:            { label: 'GST Filing Tracker', icon: ICONS.gst },
       directors:      { label: "Directors' Accounts", icon: ICONS.directors },
-<<<<<<< HEAD
-      profile:        { label: 'Company Profile',    icon: ICONS.profile },
-      // Govt Contracts module (separate book — see Contracts_Module.html). Not part of the Dashboard.
-      gcSummary:      { label: 'Contract Summary',   icon: ICONS.chart },
-      gcContracts:    { label: 'Contracts',          icon: ICONS.workOrders },
-      gcMaterials:    { label: 'Materials',          icon: ICONS.inventory },
-      gcLabour:       { label: 'Labour',             icon: ICONS.directors },
-      gcExpenses:     { label: 'Other Expenses',     icon: ICONS.expensesOut },
-      gcBilling:      { label: 'Billing & Payments', icon: ICONS.bills }
-=======
       profile:        { label: 'Company Profile',    icon: ICONS.profile }
->>>>>>> 0d78764dd90fb612063003e14c03027efba5aabd
     };
 
     // Sidebar groups — same order a real ERP (SAP) presents its modules
@@ -136,10 +125,6 @@
       { title: 'Purchases',                 items: ['purchaseOrders', 'purchaseBills', 'expensesOut', 'supplierLedger'] },
       { title: 'Accounts & Compliance',     items: ['bankBalances', 'gst', 'directors'] },
       { title: 'Cash (Separate)',           items: ['cashDashboard', 'cashBook'] },
-<<<<<<< HEAD
-      { title: 'Govt Contracts (Separate)', items: ['gcSummary', 'gcContracts', 'gcMaterials', 'gcLabour', 'gcExpenses', 'gcBilling'] },
-=======
->>>>>>> 0d78764dd90fb612063003e14c03027efba5aabd
       { title: 'Company',                   items: ['profile'] }
     ];
 
@@ -1580,7 +1565,6 @@
       const tabDef = tabs.find(x => x.key === state.activeTab);
       if (headEl && tabDef) headEl.textContent = isDash ? 'Dashboard Overview' : tabDef.label;
       if (isDash) { tabPage.innerHTML = ''; return; } // Dashboard page: show KPIs + charts only
-      if (window.GC && GC.handles(state.activeTab)) { GC.render(state.activeTab); return; } // Govt Contracts module (own data, not in dashboard)
 
       const simpleTabs = ['customers', 'suppliers', 'workOrders', 'purchaseOrders', 'inventory', 'paymentsIn', 'expensesOut', 'cashBook', 'quotations', 'bills', 'purchaseBills'];
       if (simpleTabs.indexOf(state.activeTab) > -1) {
@@ -3982,5 +3966,4 @@
     const hadCache = loadFromCache_();
     loadData(); // Always fetch fresh data from server too
   </script>
-  <?!= include('Contracts_Module') ?>
 </html>
