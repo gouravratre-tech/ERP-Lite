@@ -145,3 +145,37 @@ If the app becomes central to daily operations and the sleep/wake delay or the
 0.5GB cap start to matter, the upgrade path is simple and doesn't require
 touching this code: Render's paid plan ($7/mo) removes the sleep behavior, and
 Neon's paid tier removes the storage cap. Nothing about the app itself changes.
+
+## Govt Contracts module (separate book)
+
+A contract-wise finance tracker ported from `Govt_Contract_Finance_Tracker.xlsx`:
+**Contract Summary, Contracts, Materials, Labour, Other Expenses, Billing & Payments**
+(sidebar group *Govt Contracts (Separate)*).
+
+* **Not part of the Dashboard.** It has its own tables (`GcContracts`, `GcMaterials`, `GcLabour`,
+  `GcExpenses`, `GcBilling`, created automatically on first use), its own RPC functions (`gc*`) and is
+  deliberately *not* registered in `SHEETS` / `STATE_KEY_MAP`, so `getInitialData` and `computeDashboard`
+  never see it.
+* Only inputs are stored; GST, totals, net payable, profit, margin, budget % and alerts are computed on read
+  (`server/contracts.js`) with the same rules as the Excel Summary sheet.
+* **A contract is an existing Work Order.** Pick it from Sales > Work Orders (client, description, dates, value
+  and GST fill in automatically). There are no separate contract codes; the work order ID is the link.
+* Per company, like everything else. Percentages are stored as whole numbers (18 = 18%).
+* **Import:** Govt Contracts -> Contract Summary -> *Import from Excel tracker*; you match each contract in
+  the file to a work order (auto-matched by Work Order No.). Safe to repeat: work orders already set up
+  as contracts and identical rows are skipped, bad rows are listed and skipped.
+* Do **not** commit the real tracker workbook to a public repository; import it through the app instead.
+* Code: `server/contracts.js`, `src-partials/Contracts_Module.html`, 4 small hooks in `Index.html`,
+  `gc*` registrations in `server/rpc.js`.
+
+## Transport / freight on sales and purchase bills
+
+Both bill forms have an optional **Transport / Freight** amount and a **GST on transport** choice
+(*No GST* by default, or *Add GST* at the bill's GST %).
+
+* No GST: `Total = items + transport + GST on items`.  Add GST: `Total = items + transport + GST on (items + transport)`.
+* GST amount everywhere (dashboard, GST tracker, ITC figure, printed invoice) is
+  `Total - Base - Transport - RoundOff`, so it is correct in both cases. Old bills have no transport and are unchanged.
+* Stored in two new columns on `Bills` / `PurchaseBills` (`TransportAmount`, `TransportGST`), added automatically at startup.
+* Shows as a *Transport* column in the bill tables, a line on the printed invoice, and in the GST tracker's taxable value.
+* Custom invoice templates can use `{{#if has_transport}}<tr><td>{{transport_label}}</td><td>{{transport_amount}}</td></tr>{{/if}}`.

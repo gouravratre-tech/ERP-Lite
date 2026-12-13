@@ -389,6 +389,7 @@
             { key: 'Date', label: 'Date', render: fmtDate }, { key: 'BillNo', label: 'Bill No' },
             { key: 'CustomerId', label: 'Customer', render: v => customerName(v) },
             { key: 'BaseAmount', label: 'Base', render: money, numeric: true }, { key: 'GSTPercent', label: 'GST %', numeric: true },
+            { key: 'TransportAmount', label: 'Transport', render: transportCell, numeric: true },
             { key: 'RoundOff', label: 'Round Off', render: roundOffCell, numeric: true },
             { key: 'TotalAmount', label: 'Total', render: money, numeric: true },
             { key: '_received', label: 'Received', render: v => money(v), numeric: true },
@@ -407,13 +408,14 @@
             { name: 'gstPercent', key: 'GSTPercent', label: 'GST %', type: 'number', default: 18 },
             { name: 'status', key: 'Status', label: 'Status', type: 'select', options: ['Unpaid', 'Partially Paid', 'Paid'] },
             { name: 'items', key: 'Items', label: 'Particulars — Line Items', type: 'lineitems', cls: 'full', required: true, hasHsn: true, hasGst: true },
+            { name: 'transportAmount', key: 'TransportAmount', label: 'Transport / Freight (optional)', type: 'transport', cls: 'full' },
             { name: 'roundOff', key: 'RoundOff', label: 'Round Off', type: 'roundoff', cls: 'full' },
             { name: 'attachment', key: 'AttachmentUrl', label: 'Original Invoice File (PDF/Image)', type: 'file', cls: 'full',
               hint: 'Attach the original signed/printed invoice (max 10 MB).' },
             { name: 'notes', key: 'Notes', label: 'Notes / Delivery Terms (printed on invoice)', type: 'textarea', cls: 'full' }
           ],
-          bulkColumns: ['Date', 'CustomerId', 'BillNo', 'Description', 'BaseAmount', 'GSTPercent', 'Status', 'Notes'],
-          bulkSample: ['2026-07-10', 'Sharma Constructions', 'KGS-102', 'Fabrication & erection work', '150000', '18', 'Unpaid', 'Total incl. GST is auto-calculated']
+          bulkColumns: ['Date', 'CustomerId', 'BillNo', 'Description', 'BaseAmount', 'GSTPercent', 'TransportAmount', 'TransportGST', 'Status', 'Notes'],
+          bulkSample: ['2026-07-10', 'Sharma Constructions', 'KGS-102', 'Fabrication & erection work', '150000', '18', '5000', 'No', 'Unpaid', 'Total incl. GST is auto-calculated']
         },
         purchaseBills: { idField: 'PurchaseBillId', label: 'Purchase Bill', dataKey: 'purchaseBills', sheet: 'PurchaseBills', dateKey: 'Date',
           add: 'addPurchaseBill', update: 'updatePurchaseBill', del: 'deletePurchaseBill', attachment: true,
@@ -421,6 +423,7 @@
             { key: 'Date', label: 'Date', render: fmtDate }, { key: 'BillNo', label: 'Bill No' },
             { key: 'SupplierId', label: 'Supplier', render: v => supplierName(v) },
             { key: 'BaseAmount', label: 'Base', render: money, numeric: true }, { key: 'GSTPercent', label: 'GST %', numeric: true },
+            { key: 'TransportAmount', label: 'Transport', render: transportCell, numeric: true },
             { key: 'RoundOff', label: 'Round Off', render: roundOffCell, numeric: true },
             { key: 'TotalAmount', label: 'Total', render: money, numeric: true },
             { key: '_paid', label: 'Paid', render: v => money(v), numeric: true },
@@ -439,13 +442,14 @@
             { name: 'status', key: 'Status', label: 'Status', type: 'select', options: ['Unpaid', 'Partially Paid', 'Paid'] },
             { name: 'itcStatus', key: 'ITCStatus', label: 'ITC Status', type: 'select', options: ['Pending', 'Received', 'Not Received'] },
             { name: 'items', key: 'Items', label: 'Particulars — Line Items', type: 'lineitems', cls: 'full', required: true, hasHsn: true, hasGst: true },
+            { name: 'transportAmount', key: 'TransportAmount', label: 'Transport / Freight (optional)', type: 'transport', cls: 'full' },
             { name: 'roundOff', key: 'RoundOff', label: 'Round Off', type: 'roundoff', cls: 'full' },
             { name: 'attachment', key: 'AttachmentUrl', label: 'Purchase Bill PDF/Image', type: 'file', cls: 'full',
               hint: 'Attach the original purchase bill (max 10 MB).' },
             { name: 'notes', key: 'Notes', label: 'Notes', type: 'textarea', cls: 'full' }
           ],
-          bulkColumns: ['Date', 'SupplierId', 'BillNo', 'Description', 'BaseAmount', 'GSTPercent', 'Status', 'ITCStatus', 'Notes'],
-          bulkSample: ['2026-07-15', 'Shree Steel Traders', 'SS/26/450', 'Steel rods 12mm - 50 nos', '200000', '18', 'Unpaid', 'Pending', 'Total incl. GST is auto-calculated']
+          bulkColumns: ['Date', 'SupplierId', 'BillNo', 'Description', 'BaseAmount', 'GSTPercent', 'TransportAmount', 'TransportGST', 'Status', 'ITCStatus', 'Notes'],
+          bulkSample: ['2026-07-15', 'Shree Steel Traders', 'SS/26/450', 'Steel rods 12mm - 50 nos', '200000', '18', '3000', 'Yes', 'Unpaid', 'Pending', 'Total incl. GST is auto-calculated']
         },
         gstReturns: { idField: 'GstReturnId', label: 'GST Return', dataKey: 'gstReturns', sheet: 'GstReturns', dateKey: 'CreatedDate',
           add: 'addGstReturn', update: 'updateGstReturn', del: 'deleteGstReturn',
@@ -547,8 +551,12 @@
     function autoRoundOff(raw) { raw = Number(raw) || 0; return +(Math.round(raw) - raw).toFixed(2); }
     function signedMoney(v) { v = Number(v) || 0; return (v < 0 ? '− ' : '+ ') + money(Math.abs(v)); }
     function roundOffCell(v) { return Number(v) ? signedMoney(v) : '—'; }
-    // GST on a bill = Total - Base - RoundOff (round-off is not tax)
-    function billGstAmount(r) { return (Number(r.TotalAmount) || 0) - (Number(r.BaseAmount) || 0) - (Number(r.RoundOff) || 0); }
+    // GST on a bill = Total - Base - Transport - RoundOff (round-off and un-taxed transport are not tax)
+    function billTransport(r) { return Number(r.TransportAmount) || 0; }
+    function billGstAmount(r) { return +((Number(r.TotalAmount) || 0) - (Number(r.BaseAmount) || 0) - billTransport(r) - (Number(r.RoundOff) || 0)).toFixed(2); }
+    // Taxable value = items, plus transport when GST is charged on it
+    function billTaxable(r) { return (Number(r.BaseAmount) || 0) + (String(r.TransportGST) === 'Yes' ? billTransport(r) : 0); }
+    function transportCell(v, row) { const t = Number(v) || 0; return t ? money(t) + (row && String(row.TransportGST) === 'Yes' ? ' (+GST)' : '') : '—'; }
     function fmtDate(v) {
       if (!v) return '';
       const s = dateSortKey(v);   // understands old dd/mm/yyyy & Excel-serial rows too, so they never display swapped
@@ -834,6 +842,19 @@
           <div class="li-toolbar"><button type="button" class="btn ghost small" onclick="liAddRow()">➕ Add Row</button>
           <span id="li-summary" class="li-summary"></span></div>${hint}</div>`;
       }
+      if (field.type === 'transport') {
+        const tAmt = existing && existing.TransportAmount != null && existing.TransportAmount !== '' && Number(existing.TransportAmount) ? existing.TransportAmount : '';
+        const tYes = !!(existing && String(existing.TransportGST) === 'Yes');
+        return `<div class="${cls}"><label>${field.label}</label>
+          <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
+            <span style="display:flex; gap:6px; align-items:center;">Amount (₹)
+              <input name="transportAmount" id="li-transport-input" type="number" step="0.01" min="0" value="${escapeHtml(tAmt)}" placeholder="0.00" style="width:130px;" oninput="liUpdateSummary()" /></span>
+            <span style="display:flex; gap:6px; align-items:center;">GST on transport
+              <select name="transportGst" id="li-transport-gst" onchange="liUpdateSummary()" style="width:auto;">
+                <option value="No" ${tYes ? '' : 'selected'}>No GST</option><option value="Yes" ${tYes ? 'selected' : ''}>Add GST (same % as above)</option></select></span>
+          </div>
+          <div class="hint">💡 Added on top of the line items. Choose "Add GST" only if GST is charged on the transport; otherwise it goes into the total with no GST.</div></div>`;
+      }
       if (field.type === 'roundoff') {
         const stored = existing && existing.RoundOff != null && existing.RoundOff !== '' ? existing.RoundOff : 0;
         return `<div class="${cls}"><label>${field.label}</label>
@@ -898,12 +919,17 @@
       let gstP = 0;
       if (LI_STATE.hasGst) { const el = document.querySelector('#entity-form [name="gstPercent"]'); gstP = el ? (parseFloat(el.value) || 0) : 0; }
       const base2 = +base.toFixed(2);
-      const raw = LI_STATE.hasGst ? +(base2 + base2 * gstP / 100).toFixed(2) : base2;   // same rounding as the server
-      const gstAmt = raw - base2;
+      // Transport (optional): added after the items; taxed only when "GST on transport" = Add GST. Same maths as the server.
+      const tIn = document.getElementById('li-transport-input'), tSel = document.getElementById('li-transport-gst');
+      const transport = (LI_STATE.hasGst && tIn) ? Math.max(0, +(parseFloat(tIn.value) || 0).toFixed(2)) : 0;
+      const tGst = !!(tSel && tSel.value === 'Yes');
+      const taxable = base2 + (tGst ? transport : 0);
+      const raw = LI_STATE.hasGst ? +(base2 + transport + taxable * gstP / 100).toFixed(2) : base2;   // same rounding as the server
+      const gstAmt = +(raw - base2 - transport).toFixed(2);
       let roundOff = 0;
       const rIn = document.getElementById('li-round-input');
       if (LI_STATE.hasGst && rIn) roundOff = LI_STATE.roundAuto ? autoRoundOff(raw) : (parseFloat(rIn.value) || 0);
-      return { base: base2, gstP, gstAmt, roundOff, total: +(raw + roundOff).toFixed(2) };
+      return { base: base2, transport, tGst, gstP, gstAmt, roundOff, total: +(raw + roundOff).toFixed(2) };
     }
     function liRoundAutoToggle(on) { LI_STATE.roundAuto = !!on; liUpdateSummary(); }
     function liRoundManual() {
@@ -918,7 +944,7 @@
       if (rIn && LI_STATE.roundAuto) rIn.value = t.roundOff.toFixed(2);   // keep the box in sync while Auto is on
       const roundTxt = rIn ? ` &nbsp;|&nbsp; Round Off: <b>${t.roundOff ? signedMoney(t.roundOff) : '0.00'}</b>` : '';
       el.innerHTML = LI_STATE.hasGst
-        ? `Sub Total: <b>₹${money(t.base)}</b> &nbsp;|&nbsp; GST (${t.gstP}%): <b>₹${money(t.gstAmt)}</b>${roundTxt} &nbsp;|&nbsp; Total: <b>₹${money(t.total)}</b>`
+        ? `Sub Total: <b>₹${money(t.base)}</b>${t.transport ? ` &nbsp;|&nbsp; Transport${t.tGst ? ' (taxable)' : ''}: <b>₹${money(t.transport)}</b>` : ''} &nbsp;|&nbsp; GST (${t.gstP}%): <b>₹${money(t.gstAmt)}</b>${roundTxt} &nbsp;|&nbsp; Total: <b>₹${money(t.total)}</b>`
         : `Sub Total: <b>₹${money(t.base)}</b> <span style="font-weight:400;">(GST extra as applicable)</span>`;
     }
     function renderLIRows() {
@@ -1607,7 +1633,7 @@
       const bills = sortNewestFirst(applyDateRange(state.data.bills || [], 'gst', 'Date'), 'Date', 'BillId');
       const expenses = sortNewestFirst(applyDateRange(state.data.expensesOut || [], 'gst', 'Date'), 'Date', 'ExpenseId');
       state.exports.gstBills = { title: 'Customer GST (GSTR-1)', cols: ['Date', 'Bill No', 'Customer', 'Taxable', 'GST %', 'GST Amt','status'].map(k => ({ key: k, label: k === 'status' ? 'Status' : k })),
-        rows: bills.map(x => [fmtDate(x.Date), x.BillNo, customerName(x.CustomerId), money(x.BaseAmount), x.GSTPercent, money(billGstAmount(x)), x.GSTR1Filed === 'Yes' ? 'Filed' : 'Not Filed']) };
+        rows: bills.map(x => [fmtDate(x.Date), x.BillNo, customerName(x.CustomerId), money(billTaxable(x)), x.GSTPercent, money(billGstAmount(x)), x.GSTR1Filed === 'Yes' ? 'Filed' : 'Not Filed']) };
       state.exports.gstExpenses = { title: 'Supplier GST (ITC)', cols: ['Date', 'Supplier', 'Category', 'Amount', 'Ref', 'ITC'].map(k => ({ key: k, label: k })),
         rows: expenses.map(x => [fmtDate(x.Date), supplierName(x.SupplierId), x.Category, money(x.Amount), x.ReferenceNo, x.ITCStatus || 'Pending']) };
       document.getElementById('tab-content').innerHTML = `
@@ -1623,7 +1649,7 @@
           ${simpleTable(['Date', 'Bill No', 'Customer', 'Taxable', 'GST %', 'GST Amt', 'Status'],
             bills.map(x => {
               const gstAmt = billGstAmount(x);
-              return [fmtDate(x.Date), escapeHtml(x.BillNo), escapeHtml(customerName(x.CustomerId)), money(x.BaseAmount), x.GSTPercent, money(gstAmt),
+              return [fmtDate(x.Date), escapeHtml(x.BillNo), escapeHtml(customerName(x.CustomerId)), money(billTaxable(x)), x.GSTPercent, money(gstAmt),
                 `<select class="inline-select" onchange="updateBillGstr1(this,'${x.BillId}')"><option value="No" ${x.GSTR1Filed !== 'Yes' ? 'selected' : ''}>Not Filed</option><option value="Yes" ${x.GSTR1Filed === 'Yes' ? 'selected' : ''}>Filed</option></select>`];
             }))}
         </div>
@@ -1971,7 +1997,10 @@
         const gstP = Number(rec.GSTPercent) || 0;
         const total = Number(rec.TotalAmount) || 0;
         const roundOff = Number(rec.RoundOff) || 0;
-        const gstAmt = total - base - roundOff;
+        const transport = Number(rec.TransportAmount) || 0;
+        const transportTaxed = String(rec.TransportGST) === 'Yes';
+        const taxable = base + (transportTaxed ? transport : 0);       // value on which GST is charged
+        const gstAmt = +(total - base - transport - roundOff).toFixed(2);
         const half = gstP / 2;
         const isIGST = taxMode === 'igst';
 
@@ -1980,10 +2009,10 @@
 
         // Tax breakup table rows
         const taxBreakHtml = isIGST
-          ? `<tr><td></td><td>₹ ${money(base)}</td><td>${gstP}%</td><td>₹ ${money(gstAmt)}</td><td colspan="2"></td><td>₹ ${money(gstAmt)}</td></tr>
-             <tr class="tot-row"><td><b>Total</b></td><td><b>₹ ${money(base)}</b></td><td></td><td><b>₹ ${money(gstAmt)}</b></td><td colspan="2"></td><td><b>${money(gstAmt)}</b></td></tr>`
-          : `<tr><td></td><td>₹ ${money(base)}</td><td>${half}%</td><td>₹ ${money(gstAmt / 2)}</td><td>${half}%</td><td>₹ ${money(gstAmt / 2)}</td><td>₹ ${money(gstAmt)}</td></tr>
-             <tr class="tot-row"><td><b>Total</b></td><td><b>₹ ${money(base)}</b></td><td></td><td><b>₹ ${money(gstAmt / 2)}</b></td><td></td><td><b>₹ ${money(gstAmt / 2)}</b></td><td><b>${money(gstAmt)}</b></td></tr>`;
+          ? `<tr><td></td><td>₹ ${money(taxable)}</td><td>${gstP}%</td><td>₹ ${money(gstAmt)}</td><td colspan="2"></td><td>₹ ${money(gstAmt)}</td></tr>
+             <tr class="tot-row"><td><b>Total</b></td><td><b>₹ ${money(taxable)}</b></td><td></td><td><b>₹ ${money(gstAmt)}</b></td><td colspan="2"></td><td><b>${money(gstAmt)}</b></td></tr>`
+          : `<tr><td></td><td>₹ ${money(taxable)}</td><td>${half}%</td><td>₹ ${money(gstAmt / 2)}</td><td>${half}%</td><td>₹ ${money(gstAmt / 2)}</td><td>₹ ${money(gstAmt)}</td></tr>
+             <tr class="tot-row"><td><b>Total</b></td><td><b>₹ ${money(taxable)}</b></td><td></td><td><b>₹ ${money(gstAmt / 2)}</b></td><td></td><td><b>₹ ${money(gstAmt / 2)}</b></td><td><b>${money(gstAmt)}</b></td></tr>`;
 
         const taxHeadHtml = isIGST
           ? `<tr><th rowspan="2">HSN/SAC</th><th rowspan="2">Taxable Amount</th><th colspan="2">IGST</th><th colspan="2"></th><th rowspan="2">Total Tax Amount</th></tr>
@@ -2038,6 +2067,7 @@
             </div>
             <div class="doc-summary-right"><table>
               <tr><td>Sub Total</td><td>₹ ${money(base)}</td></tr>
+              ${transport ? `<tr><td>Transport${transportTaxed ? ' (taxable)' : ''} (+)</td><td>₹ ${money(transport)}</td></tr>` : ''}
               <tr><td>Tax Amount (+)</td><td>₹ ${money(gstAmt)}</td></tr>
               ${roundOff ? `<tr><td>Round Off (${roundOff < 0 ? '−' : '+'})</td><td>₹ ${money(Math.abs(roundOff))}</td></tr>` : ''}
               <tr class="grand"><td><b>TOTAL AMOUNT</b></td><td><b>₹ ${money(total)}</b></td></tr>
@@ -3482,6 +3512,7 @@
       ['doc.notes', 'Notes / delivery terms'], ['{{{doc.notes_html}}}', 'Notes with line breaks'],
       ['customer.name / address / phone / gstin / email', 'Customer details'], ['place_of_supply', 'e.g. 23-Madhya Pradesh'],
       ['subtotal, gst_percent, gst_amount, cgst_rate, cgst_amount, sgst_amount, igst_amount, round_off, total, total_qty', 'Amounts (no ₹ sign — add it yourself)'],
+      ['transport_amount, transport_label, taxable_value', 'Transport charged on the bill, its label, and the value GST is charged on. Use {{#if has_transport}} … {{/if}} to show a transport row only when there is one'],
       ['amount_in_words', 'Total in words'], ['{{{terms_html}}}', 'Terms as a numbered list'],
       ['{{#items}} … {{/items}}', 'Repeats once per line item. Inside use: sn, description, {{{description_html}}}, hsn, qty, unit, rate, amount'],
       ['{{#if name}} … {{/if}}', 'Shows the block only if that value is filled. Flags: is_bill, is_quotation, is_igst, is_cgst_sgst, has_round_off']
@@ -3558,6 +3589,7 @@
 
   <table class="totals">
     <tr><td>Sub Total</td><td class="r">₹ {{subtotal}}</td></tr>
+    {{#if has_transport}}<tr><td>{{transport_label}}</td><td class="r">₹ {{transport_amount}}</td></tr>{{/if}}
     {{#if is_igst}}<tr><td>IGST ({{gst_percent}}%)</td><td class="r">₹ {{igst_amount}}</td></tr>{{/if}}
     {{#if is_cgst_sgst}}<tr><td>CGST ({{cgst_rate}}%)</td><td class="r">₹ {{cgst_amount}}</td></tr><tr><td>SGST ({{cgst_rate}}%)</td><td class="r">₹ {{sgst_amount}}</td></tr>{{/if}}
     {{#if has_round_off}}<tr><td>Round Off</td><td class="r">{{round_off}}</td></tr>{{/if}}
@@ -3608,7 +3640,9 @@
       const total = isBill ? (Number(rec.TotalAmount) || 0) : base;
       const roundOff = isBill ? (Number(rec.RoundOff) || 0) : 0;
       const gstP = isBill ? (Number(rec.GSTPercent) || 0) : 0;
-      const gstAmt = isBill ? total - base - roundOff : 0;
+      const transport = isBill ? (Number(rec.TransportAmount) || 0) : 0;
+      const transportTaxed = isBill && String(rec.TransportGST) === 'Yes';
+      const gstAmt = isBill ? +(total - base - transport - roundOff).toFixed(2) : 0;
       const nl2br = s => escapeHtml(s || '').replace(/\n/g, '<br>');
       const items = docItemRows(rec, base).map((it, i) => {
         const qty = it.qty != null && it.qty !== '' ? it.qty : 1, rate = Number(it.rate) || 0;
@@ -3628,11 +3662,11 @@
         'customer.name': customer.Name || rec.CustomerId || '', 'customer.address': customer.Address || '', 'customer.phone': customer.Phone || '',
         'customer.gstin': customer.GSTNumber || '', 'customer.email': customer.Email || '',
         place_of_supply: isBill && co.stateCode ? co.stateCode + '-' + co.stateName : '',
-        subtotal: money(base), gst_percent: String(gstP), gst_amount: money(gstAmt), cgst_rate: String(gstP / 2), cgst_amount: money(gstAmt / 2), sgst_amount: money(gstAmt / 2),
+        subtotal: money(base), transport_amount: money(transport), transport_label: transportTaxed ? 'Transport (taxable)' : 'Transport', taxable_value: money(base + (transportTaxed ? transport : 0)), gst_percent: String(gstP), gst_amount: money(gstAmt), cgst_rate: String(gstP / 2), cgst_amount: money(gstAmt / 2), sgst_amount: money(gstAmt / 2),
         igst_amount: money(gstAmt), round_off: (roundOff < 0 ? '− ' : '+ ') + money(Math.abs(roundOff)), total: money(total), amount_in_words: numberToWords(total),
         total_qty: String(items.reduce((a, it) => a + (Number(it.qty) || 0), 0)),
         terms_html: terms.length ? '<ol>' + terms.map(t => '<li>' + escapeHtml(t) + '</li>').join('') + '</ol>' : '',
-        is_bill: isBill, is_quotation: !isBill, is_igst: isIGST, is_cgst_sgst: isBill && !isIGST, has_round_off: !!roundOff
+        is_bill: isBill, is_quotation: !isBill, is_igst: isIGST, is_cgst_sgst: isBill && !isIGST, has_round_off: !!roundOff, has_transport: !!transport
       };
       return { ctx: ctx, items: items };
     }

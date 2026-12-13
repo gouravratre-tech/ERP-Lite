@@ -53,9 +53,16 @@ function coerceValue(cfg, col, v) {
   return v === null || v === undefined ? '' : v;
 }
 
-function computeBillTotal(base, gstPercent) {
-  const b = num(base), g = num(gstPercent);
-  return +(b + (b * g / 100)).toFixed(2);
+// Transport / freight is billed on top of the items. It is optional, and GST on it is optional too:
+//   transportGst 'Yes' -> transport is added to the taxable value (taxed at the bill's GST %)
+//   otherwise          -> transport is added to the total with no GST.
+// Either way:  GST amount = TotalAmount - BaseAmount - TransportAmount - RoundOff.
+function isYes(v) { return String(v == null ? '' : v).trim().toLowerCase() === 'yes'; }
+function cleanTransport(v) { return Math.max(0, +num(v).toFixed(2)); }
+function computeBillTotal(base, gstPercent, transport, transportGst) {
+  const b = num(base), g = num(gstPercent), t = cleanTransport(transport);
+  const taxable = b + (isYes(transportGst) ? t : 0);
+  return +(b + t + (taxable * g / 100)).toFixed(2);
 }
 
 // Round-off: bills/purchase bills can be rounded to the nearest rupee. The
@@ -66,8 +73,8 @@ function autoRoundOff(raw) {
   return +(Math.round(r) - r).toFixed(2);
 }
 // roundOffInput: value sent by the form (string/number). undefined/null = not sent.
-function computeBillAmounts(base, gstPercent, roundOffInput, existing) {
-  const raw = computeBillTotal(base, gstPercent);
+function computeBillAmounts(base, gstPercent, roundOffInput, existing, transport, transportGst) {
+  const raw = computeBillTotal(base, gstPercent, transport, transportGst);
   let ro;
   if (roundOffInput !== undefined && roundOffInput !== null) {
     ro = num(roundOffInput);                       // explicit value from the form ('' = 0)
@@ -134,7 +141,11 @@ function buildRowFromPayload(cfg, payload, id, existing) {
   if (hasRound) {
     const rb = payload.baseAmount !== undefined ? payload.baseAmount : (existing ? existing.BaseAmount : 0);
     const rg = payload.gstPercent !== undefined ? payload.gstPercent : (existing ? existing.GSTPercent : 0);
-    amounts = computeBillAmounts(rb, rg, payload.roundOff, existing);
+    const rt = payload.transportAmount !== undefined ? payload.transportAmount : (existing ? existing.TransportAmount : 0);
+    const rtg = payload.transportGst !== undefined ? payload.transportGst : (existing ? existing.TransportGST : 'No');
+    // store clean values (never negative; Yes/No only)
+    payload = Object.assign({}, payload, { transportAmount: cleanTransport(rt), transportGst: isYes(rtg) ? 'Yes' : 'No' });
+    amounts = computeBillAmounts(rb, rg, payload.roundOff, existing, payload.transportAmount, payload.transportGst);
   }
   const camelByCol = {};
   Object.keys(cfg.fieldMap).forEach(cam => { camelByCol[cfg.fieldMap[cam]] = cam; });
@@ -164,6 +175,7 @@ function buildRowFromPayload(cfg, payload, id, existing) {
       if (col === 'Status') v = defaultStatus(cfg.name);
       if (col === 'GSTR1Filed') v = 'No';
       if (col === 'ITCStatus') v = 'Pending';
+      if (col === 'TransportGST') v = 'No';
       if (col === 'Source') v = 'Manual';
     }
     return coerceValue(cfg, col, String(v));
@@ -300,7 +312,7 @@ async function getAttachment(id) {
 }
 
 module.exports = {
-  today, num, normKey, normDate, isShared, coerceValue, computeBillTotal, autoRoundOff, computeBillAmounts, defaultStatus,
+  today, num, normKey, normDate, isShared, coerceValue, computeBillTotal, cleanTransport, isYes, autoRoundOff, computeBillAmounts, defaultStatus,
   parseItems, itemsTotal, normalizeItemsPayload,
   buildRowFromPayload, payloadToObject, nextIdNum, makeId, rowsToObjects,
   findExisting, addRecord, updateRecord, deleteRecord, setSingleField,

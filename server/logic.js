@@ -218,8 +218,8 @@ function computeDashboard(d) {
   const totalTDS = sum(d.paymentsIn, 'TDS');
   const totalOut = sum(d.expensesOut, 'Amount');
   const totalPurchaseBills = sum(d.purchaseBills, 'TotalAmount');
-  // GST = Total - Base - RoundOff (round-off is not tax)
-  const gstCollected = (d.bills || []).reduce((a, r) => a + (store.num(r.TotalAmount) - store.num(r.BaseAmount) - store.num(r.RoundOff)), 0);
+  // GST = Total - Base - Transport - RoundOff (round-off and non-taxed transport are not tax; old bills have no transport)
+  const gstCollected = (d.bills || []).reduce((a, r) => a + (store.num(r.TotalAmount) - store.num(r.BaseAmount) - store.num(r.TransportAmount) - store.num(r.RoundOff)), 0);
   const dir = computeDirectorsSummary(d.directorsBook);
   const bank = computeBankSummary(d.bankAccounts, d.bankBalances, d.paymentsIn, d.expensesOut, d.directorsBook);
   return {
@@ -227,7 +227,7 @@ function computeDashboard(d) {
     totalPurchaseOrders: sum(d.purchaseOrders, 'Amount'),
     totalBilled: totalBilled,
     totalPurchaseBills: totalPurchaseBills,
-    purchaseBillGstInput: (d.purchaseBills || []).reduce((a, r) => a + (store.num(r.TotalAmount) - store.num(r.BaseAmount) - store.num(r.RoundOff)), 0),
+    purchaseBillGstInput: (d.purchaseBills || []).reduce((a, r) => a + (store.num(r.TotalAmount) - store.num(r.BaseAmount) - store.num(r.TransportAmount) - store.num(r.RoundOff)), 0),
     itcPendingPurchaseBills: (d.purchaseBills || []).filter(r => String(r.ITCStatus) !== 'Received').length,
     totalPaymentsIn: totalIn,
     totalTDS: totalTDS,
@@ -448,6 +448,8 @@ const HEADER_ALIASES = {
   Address: ['add', 'fulladdress', 'location'],
   Description: ['particulars', 'details', 'scope', 'scopeofwork', 'item', 'workdescription'],
   BaseAmount: ['amount', 'taxableamount', 'baseamt', 'value'],
+  TransportAmount: ['transport', 'transportcharges', 'freight', 'freightcharges'],
+  TransportGST: ['transportgst', 'gstontransport', 'freightgst'],
   GSTPercent: ['gst', 'gstrate', 'taxrate', 'gstpercentage'],
   Amount: ['amt', 'value', 'total', 'totalamount'],
   BillNo: ['invoiceno', 'invoicenumber', 'billnumber', 'billno'],
