@@ -1,6 +1,7 @@
 const store = require('./store');
 const logic = require('./logic');
 const backup = require('./backup');
+const contracts = require('./contracts');
 const { AsyncLocalStorage } = require('async_hooks');
 const { FIRMS } = require('./config');
 
@@ -94,6 +95,16 @@ registry.updatePurchaseBillItcStatus = async (p) => {
 registry.processBankStatement = async (transactions) => logic.processBankStatement(transactions, await firm());
 registry.bulkUploadRecords = async (entityMap) => logic.bulkUploadRecords(entityMap, await firm());
 registry.bulkUploadEntityRecords = async (entityName, records) => logic.bulkUploadEntityRecords(entityName, records, await firm());
+
+/* ===================== GOVT CONTRACT TRACKER (separate module) =====================
+ * Own tables + own functions (gc*). Deliberately NOT part of getInitialData, so none of it
+ * can reach the main dashboard. See server/contracts.js. */
+registry.gcGetData = async () => contracts.getData(await firm());
+registry.gcAdd = async (entity, payload) => contracts.add(entity, payload, await firm());
+registry.gcUpdate = async (entity, payload) => contracts.update(entity, payload, await firm());
+registry.gcDelete = async (entity, id) => contracts.remove(entity, id, await firm());
+registry.gcSetItc = async (value) => contracts.setItc(value, await firm());
+registry.gcImport = async (payload) => contracts.importData(payload, await firm());
 
 async function callRpc(fnName, args, firmId) {
   const fn = registry[fnName];
