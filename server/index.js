@@ -46,7 +46,7 @@ app.use(express.json({ limit: '20mb' }));
 app.post('/api/rpc', async (req, res) => {
   const { fn, args } = req.body || {};
   try {
-    const result = await callRpc(fn, args);
+    const result = await callRpc(fn, args, String(req.headers['x-firm-id'] || ''));
     res.json({ result });
   } catch (err) {
     res.status(200).json({ error: (err && err.message) || String(err) });

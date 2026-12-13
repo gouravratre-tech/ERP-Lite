@@ -1,9 +1,19 @@
 const store = require('./store');
 const logic = require('./logic');
 const backup = require('./backup');
+const contracts = require('./contracts');
+const { AsyncLocalStorage } = require('async_hooks');
+const { FIRMS } = require('./config');
+
+// The browser tells us (X-Firm-Id header) which company it is looking at, so a save
+// made on your phone can never land in the company your PC happens to have selected.
+const requestCtx = new AsyncLocalStorage();
 
 async function firm(explicit) {
-  return explicit || await logic.getActiveFirmId();
+  if (explicit) return explicit;
+  const store_ = requestCtx.getStore();
+  if (store_ && store_.firmId) return store_.firmId;
+  return await logic.getActiveFirmId();
 }
 
 const registry = {};
@@ -17,6 +27,10 @@ registry.getAttachmentBackupInfo = async () => {
   const m = await backup.buildManifest();
   return { count: m.count, unlinked: m.unlinked, totalMB: m.totalMB };
 };
+registry.saveProfile = async (p) => logic.saveProfile(p, await firm());
+registry.getTemplates = () => logic.listTemplates();
+registry.saveTemplate = (p) => logic.saveTemplate(p);
+registry.deleteTemplate = (id) => logic.deleteTemplate(id);
 registry.getDiagnostics = (firmId) => logic.getDiagnostics(firmId);
 registry.getCustomerLedger = async (customerId) => logic.getCustomerLedger(customerId, await firm());
 registry.getSupplierLedger = async (supplierId) => logic.getSupplierLedger(supplierId, await firm());
@@ -82,12 +96,23 @@ registry.processBankStatement = async (transactions) => logic.processBankStateme
 registry.bulkUploadRecords = async (entityMap) => logic.bulkUploadRecords(entityMap, await firm());
 registry.bulkUploadEntityRecords = async (entityName, records) => logic.bulkUploadEntityRecords(entityName, records, await firm());
 
-async function callRpc(fnName, args) {
+/* ===================== GOVT CONTRACT TRACKER (separate module) =====================
+ * Own tables + own functions (gc*). Deliberately NOT part of getInitialData, so none of it
+ * can reach the main dashboard. See server/contracts.js. */
+registry.gcGetData = async () => contracts.getData(await firm());
+registry.gcAdd = async (entity, payload) => contracts.add(entity, payload, await firm());
+registry.gcUpdate = async (entity, payload) => contracts.update(entity, payload, await firm());
+registry.gcDelete = async (entity, id) => contracts.remove(entity, id, await firm());
+registry.gcSetItc = async (value) => contracts.setItc(value, await firm());
+registry.gcImport = async (payload) => contracts.importData(payload, await firm());
+
+async function callRpc(fnName, args, firmId) {
   const fn = registry[fnName];
   if (typeof fn !== 'function') {
     throw new Error('Unknown server function: ' + fnName);
   }
-  return fn.apply(null, args || []);
+  const valid = FIRMS.some(f => f.id === firmId) ? firmId : '';
+  return requestCtx.run({ firmId: valid }, () => fn.apply(null, args || []));
 }
 
 module.exports = { callRpc };

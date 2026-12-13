@@ -1,4 +1,5 @@
-const { ensureSchema, getSetting, setSetting } = require('./db');
+const { ensureSchema, getSetting, setSetting, query: dbQuery, pool } = require('./db');
+const crypto = require('crypto');
 const { FIRMS, getFirm, DIRECTORS, SHEETS, STATE_KEY_MAP } = require('./config');
 const store = require('./store');
 
@@ -16,6 +17,103 @@ async function setActiveFirm(firmId) {
   const id = firmId || FIRMS[0].id;
   await setSetting('ACTIVE_FIRM', id);
   return { ok: true, firmId: id };
+}
+
+/* ===================== COMPANY PROFILE =====================
+ * Defaults come from config.js; anything saved on the Company Profile page overrides them,
+ * per firm, and can be edited any time. Stored as JSON in the Settings table. */
+const PROFILE_TEXT_FIELDS = ['name', 'tagline', 'gstin', 'pan', 'stateName', 'stateCode', 'phone', 'email', 'website', 'footerText'];
+function cleanStr(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 300); }
+function cleanImage(v) {
+  const s = String(v || '');
+  if (!s) return '';
+  if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s)) throw new Error('Image must be a PNG, JPG, WEBP or GIF file.');
+  if (s.length > 1500000) throw new Error('Image is too large — use a smaller file (under 1 MB).');
+  return s;
+}
+function cleanLines(arr, maxLines) {
+  return (Array.isArray(arr) ? arr : String(arr || '').split(/\r?\n/)).map(x => cleanStr(x, 400)).filter(Boolean).slice(0, maxLines || 20);
+}
+function defaultBank(co) {
+  const list = co.banks || [];
+  return list.find(b => b.isDefault) || list[0] || { name: '', branch: '', account: '', ifsc: '' };
+}
+async function getCompany(firmId) {
+  const base = JSON.parse(JSON.stringify(getFirm(firmId)));
+  let saved = {};
+  try { saved = JSON.parse(await getSetting('PROFILE_' + base.id, '{}')) || {}; } catch (e) { saved = {}; }
+  const co = Object.assign(base, saved);
+  if (!Array.isArray(saved.banks)) {
+    const b = base.bank || {};
+    co.banks = (b.name || b.account) ? [{ id: 'bank1', label: 'Primary', holder: '', name: b.name || '', branch: b.branch || '', account: b.account || '', ifsc: b.ifsc || '', upi: '', isDefault: true }] : [];
+  }
+  if (co.footerText === undefined) co.footerText = 'Powered By KGS ERP Lite';
+  if (!co.quotationValidDays) co.quotationValidDays = 30;
+  co.bank = defaultBank(co);                 // old code paths keep working with co.bank
+  co.builtinLogo = !!base.hasLogo && !saved.logo;
+  co.hasLogo = !!saved.logo || !!base.hasLogo;
+  co.logo = saved.logo || '';
+  co.signature = saved.signature || '';
+  co.invoiceTemplate = saved.invoiceTemplate || 'classic';
+  co.quotationTemplate = saved.quotationTemplate || 'classic';
+  return co;
+}
+async function saveProfile(p, firmId) {
+  p = p || {};
+  const id = getFirm(firmId).id;
+  const out = {};
+  PROFILE_TEXT_FIELDS.forEach(k => { if (p[k] !== undefined) out[k] = cleanStr(p[k], 200); });
+  if (out.name !== undefined && !out.name) throw new Error('Company name cannot be empty.');
+  if (p.addressLines !== undefined) out.addressLines = cleanLines(p.addressLines, 6);
+  out.invoiceTerms = cleanLines(p.invoiceTerms, 15);
+  out.quotationTerms = cleanLines(p.quotationTerms, 15);
+  out.quotationValidDays = Math.max(1, Math.min(365, parseInt(p.quotationValidDays, 10) || 30));
+  out.logo = cleanImage(p.logo);
+  out.signature = cleanImage(p.signature);
+  out.invoiceTemplate = cleanStr(p.invoiceTemplate, 60) || 'classic';
+  out.quotationTemplate = cleanStr(p.quotationTemplate, 60) || 'classic';
+  const banks = (Array.isArray(p.banks) ? p.banks : []).slice(0, 10).map((b, i) => ({
+    id: cleanStr(b.id, 40) || ('bank' + (i + 1)), label: cleanStr(b.label, 60), holder: cleanStr(b.holder, 120), name: cleanStr(b.name, 120),
+    branch: cleanStr(b.branch, 120), account: cleanStr(b.account, 40), ifsc: cleanStr(b.ifsc, 20).toUpperCase(), upi: cleanStr(b.upi, 80), isDefault: !!b.isDefault
+  })).filter(b => b.name || b.account || b.upi || b.label);
+  if (banks.length && !banks.some(b => b.isDefault)) banks[0].isDefault = true;
+  let seen = false; banks.forEach(b => { if (b.isDefault) { if (seen) b.isDefault = false; seen = true; } });
+  out.banks = banks;
+  await setSetting('PROFILE_' + id, JSON.stringify(out));
+  return getCompany(id);
+}
+
+/* ===================== DOCUMENT TEMPLATES (custom bill / quotation layouts) ===================== */
+function sanitizeTemplateHtml(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<(iframe|object|embed|link\s[^>]*rel=["']?import)[\s\S]*?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+async function listTemplates() {
+  return dbQuery('SELECT "Id" AS id, "Kind" AS kind, "Name" AS name, "Html" AS html FROM "DocTemplates" ORDER BY "CreatedAt" DESC');
+}
+async function saveTemplate(p) {
+  p = p || {};
+  const kind = p.kind === 'quotation' ? 'quotation' : 'bill';
+  const name = cleanStr(p.name, 80);
+  if (!name) throw new Error('Give the template a name.');
+  const html = sanitizeTemplateHtml(p.html);
+  if (html.length < 50) throw new Error('The template file looks empty.');
+  if (html.length > 600000) throw new Error('Template is too big (max about 600 KB). Use smaller embedded images.');
+  if (html.indexOf('{{') === -1) throw new Error('No {{placeholders}} found — download the starter template and edit that.');
+  const existing = await dbQuery('SELECT "Id" AS id FROM "DocTemplates" WHERE "Kind" = $1 AND lower("Name") = lower($2)', [kind, name]);
+  if (existing.length) {
+    await pool.query('UPDATE "DocTemplates" SET "Html" = $1 WHERE "Id" = $2', [html, existing[0].id]);
+  } else {
+    await pool.query('INSERT INTO "DocTemplates" ("Id","Kind","Name","Html") VALUES ($1,$2,$3,$4)', ['TPL-' + crypto.randomBytes(5).toString('hex'), kind, name, html]);
+  }
+  return listTemplates();
+}
+async function deleteTemplate(id) {
+  await pool.query('DELETE FROM "DocTemplates" WHERE "Id" = $1', [String(id || '')]);
+  return listTemplates();
 }
 
 /* ===================== DIRECTOR NAME MATCHING ===================== */
@@ -64,22 +162,8 @@ async function findRefIdByNameInText(masterKey, idField, text, firmId) {
 
 /* ===================== GENERIC ADD WITH DIRECTOR AUTO-DETECTION ===================== */
 async function addRecordWithSideEffects(key, payload, firmId) {
+  // Cash Ledger entries stay completely separate: no auto-posting to Directors' Book / bank / dashboard.
   const { obj } = await store.addRecord(key, payload, firmId);
-  if (key === 'CashBook') {
-    const hay = [payload.category, payload.referenceNo, payload.notes].join(' ');
-    const director = matchDirector(hay);
-    if (director) {
-      await store.addRecord('DirectorsBook', {
-        date: payload.date || store.today(),
-        director: director,
-        type: String(payload.type).toUpperCase() === 'OUT' ? 'OUT' : 'IN',
-        amount: store.num(payload.amount),
-        source: 'Cash Book',
-        referenceNo: payload.referenceNo || '',
-        notes: 'Auto from Cash Book: ' + (payload.category || '') + (payload.notes ? ' — ' + payload.notes : '')
-      }, firmId);
-    }
-  }
   return obj;
 }
 
@@ -128,8 +212,7 @@ function computeBankSummary(accounts, balances, paymentsIn, expensesOut, directo
 /* ===================== DASHBOARD ===================== */
 function computeDashboard(d) {
   const sum = (arr, f) => (arr || []).reduce((a, r) => a + store.num(r[f]), 0);
-  const cashIn  = (d.cashBook || []).filter(r => String(r.Type).toUpperCase() === 'IN').reduce((a, r) => a + store.num(r.Amount), 0);
-  const cashOut = (d.cashBook || []).filter(r => String(r.Type).toUpperCase() === 'OUT').reduce((a, r) => a + store.num(r.Amount), 0);
+  // NOTE: the Cash Ledger is deliberately NOT part of these numbers — it has its own dashboard.
   const totalBilled = sum(d.bills, 'TotalAmount');
   const totalIn  = sum(d.paymentsIn, 'Amount');
   const totalTDS = sum(d.paymentsIn, 'TDS');
@@ -150,9 +233,6 @@ function computeDashboard(d) {
     totalTDS: totalTDS,
     totalExpensesOut: totalOut,
     netPayments: totalIn - totalOut,
-    cashIn: cashIn,
-    cashOut: cashOut,
-    cashBalance: cashIn - cashOut,
     receivable: totalBilled - totalIn - totalTDS,
     // Payable is what we actually owe suppliers: money billed to us (Purchase
     // Bills — the real, GST-inclusive invoice amount) minus what we've paid
@@ -200,8 +280,12 @@ async function getInitialData(firmId, forceRefresh) {
   keys.forEach((key, i) => { data[STATE_KEY_MAP[key]] = results[i]; });
 
   data.dashboard = computeDashboard(data);
-  data.company = getFirm(activeFirmId);
-  data.firms = FIRMS.map(f => ({ id: f.id, name: f.name }));
+  data.company = await getCompany(activeFirmId);
+  data.templates = await listTemplates();
+  data.firms = await Promise.all(FIRMS.map(async f => {
+    const c = f.id === activeFirmId ? data.company : await getCompany(f.id);
+    return { id: f.id, name: c.name, tagline: c.tagline || '', tags: f.tags || [], hasLogo: !!c.hasLogo, builtinLogo: !!c.builtinLogo };
+  }));
   data.activeFirmId = activeFirmId;
   data.directors = DIRECTORS.map(d => d.name);
   data.directorsSummary = computeDirectorsSummary(data.directorsBook);
@@ -218,19 +302,32 @@ async function getCustomerLedger(customerId, firmId) {
   const activeFirmId = firmId || await getActiveFirmId();
   const customers = await store.rowsToObjects('Customers', activeFirmId);
   const customer = customers.filter(c => String(c.CustomerId) === String(customerId))[0] || null;
-  const bills = (await store.rowsToObjects('Bills', activeFirmId)).filter(b => String(b.CustomerId) === String(customerId));
+  const allBills = await store.rowsToObjects('Bills', activeFirmId);
+  const bills = allBills.filter(b => String(b.CustomerId) === String(customerId));
   const payments = (await store.rowsToObjects('PaymentsIn', activeFirmId)).filter(p => String(p.CustomerId) === String(customerId));
+  const billNoById = {};
+  allBills.forEach(b => { billNoById[String(b.BillId)] = b.BillNo; });
+
   let entries = [];
   bills.forEach(b => entries.push({
-    Date: b.Date, Type: 'Bill', RefNo: b.BillNo,
+    Date: b.Date, Type: 'Bill', RefNo: b.BillNo, BillNo: b.BillNo,
     Description: b.Description || ('Bill ' + b.BillNo),
     Debit: store.num(b.TotalAmount), Credit: 0
   }));
-  payments.forEach(p => entries.push({
-    Date: p.Date, Type: 'Payment', RefNo: p.ReferenceNo || p.PaymentInId,
-    Description: (p.Mode || 'Payment') + (p.Notes ? ' — ' + p.Notes : ''),
-    Debit: 0, Credit: store.num(p.Amount)
-  }));
+  // Every receipt becomes its own ledger line, and TDS deducted on it becomes a
+  // separate line — both carry the invoice they were paid against (blank = On Account).
+  payments.forEach(p => {
+    const amt = store.num(p.Amount), tds = store.num(p.TDS);
+    const base = {
+      Date: p.Date, RefNo: p.ReferenceNo || '', PaymentId: p.PaymentInId,
+      BillId: p.BillId || '', BillNo: p.BillId ? (billNoById[String(p.BillId)] || '') : '',
+      Mode: p.Mode || '', Notes: p.Notes || '', Debit: 0
+    };
+    if (amt) entries.push(Object.assign({}, base, {
+      Type: 'Payment', Description: (p.Mode || 'Payment') + (p.Notes ? ' — ' + p.Notes : ''), Credit: amt }));
+    if (tds) entries.push(Object.assign({}, base, {
+      Type: 'TDS', Description: 'TDS deducted' + (p.Notes ? ' — ' + p.Notes : ''), Credit: tds }));
+  });
   entries.sort((a, b) => String(a.Date).localeCompare(String(b.Date)));
   let bal = 0;
   entries.forEach(e => { bal += e.Debit - e.Credit; e.Balance = bal; });
@@ -399,16 +496,6 @@ async function bulkInsert(key, records, firmId) {
     await store.addRecord(key, payload, firmId, { id });
     count++;
 
-    if (key === 'CashBook') {
-      const d = matchDirector([payload.category, payload.referenceNo, payload.notes].join(' '));
-      if (d) directorAuto.push({
-        date: payload.date || store.today(), director: d,
-        type: String(payload.type).toUpperCase() === 'OUT' ? 'OUT' : 'IN',
-        amount: store.num(payload.amount), source: 'Cash Book (Bulk)',
-        referenceNo: payload.referenceNo || '',
-        notes: 'Auto from Cash Book bulk: ' + (payload.category || '')
-      });
-    }
   }
   if (directorAuto.length) await bulkInsert('DirectorsBook', directorAuto, firmId);
   const missingColumns = (cfg.bulkColumns || []).filter(c => c !== 'Notes' && !matchedCols.has(c));
@@ -486,5 +573,6 @@ module.exports = {
   getInitialData, getCustomerLedger, getSupplierLedger,
   processBankStatement, bulkUploadRecords, bulkUploadEntityRecords,
   setupKgsWorkbook, getBackingSpreadsheetInfo, getAttachmentsFolderInfo, getDiagnostics,
-  resolveDirectorName
+  resolveDirectorName,
+  getCompany, saveProfile, listTemplates, saveTemplate, deleteTemplate
 };

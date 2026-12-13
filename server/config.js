@@ -9,6 +9,8 @@ const FIRMS = [
     id: 'kgs',
     name: 'KGS ENGINEERING WORKS',
     tagline: 'Electrical • Mechanical • Civil Contracts',
+    hasLogo: true,                                   // sidebar shows the logo image only for firms with hasLogo
+    tags: ['Electrical', 'Mechanical', 'Civil'],     // little pills under the name in the sidebar
     addressLines: ['123, Industrial Area, Scheme No. 78', 'Indore, Madhya Pradesh – 452010'],
     gstin: '23ABCDE1234F1Z5',
     pan: 'ABCDE1234F',

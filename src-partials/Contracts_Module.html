@@ -1,0 +1,706 @@
+<!-- ======================================================================
+  GOVT CONTRACTS MODULE  (separate from the main dashboard)
+  Ported from Govt_Contract_Finance_Tracker.xlsx.
+  - Keeps its own data in GC.cache. It never reads or writes state.data, so nothing
+    here can appear in the Dashboard KPIs, charts, bank balance, GST tracker, etc.
+  - Hooks into Index.html in exactly three places: TAB_DEFS, NAV_GROUPS and a one-line
+    delegate in renderTabContent().
+  - Server side: server/contracts.js (gc* functions in server/rpc.js).
+====================================================================== -->
+<style>
+  .gc-note { background:#eef4ff; border-color:#c7d8f8; color:#1e3a8a; font-size:13px; padding:12px 16px; }
+  .gc-note a { color:#1d4ed8; font-weight:700; cursor:pointer; }
+  .gc-preview { display:flex; flex-wrap:wrap; gap:8px; flex-basis:100%; margin:2px 0 12px; }
+  .gc-preview span { background:#f1f5fb; border:1px solid #dbe4f3; border-radius:8px; padding:5px 10px; font-size:12px; color:#475569; }
+  .gc-preview b { color:#0f172a; font-variant-numeric:tabular-nums; }
+  .gc-foot td { font-weight:800; background:#f4f7fd; border-top:2px solid #c9d6ee; }
+  .gc-pad { padding:4px 20px 18px; }
+  .gc-pad p { font-size:13px; color:#475569; margin:6px 0 12px; line-height:1.5; }
+  .gc-counts { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+  .gc-counts .date-chip { cursor:default; }
+  .gc-list { max-height:180px; overflow:auto; font-size:12px; color:#92400e; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 12px; margin-top:8px; }
+  .gc-list div { margin:3px 0; }
+  .gc-minibar { min-width:90px; }
+  .gc-map { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.7fr); gap:8px 10px; align-items:center; margin:8px 0; font-size:12px; }
+  .gc-map select { width:100%; }
+  .badge.awarded, .badge.partial { background:#dbe9fd; color:#1d4ed8; border:1px solid #b3d0f8; }
+  .badge.onhold { background:#fdeecd; color:#92400e; border:1px solid #f5d488; }
+  .badge.closed { background:#e5ebf8; color:#3b5596; border:1px solid #c3d2ef; }
+</style>
+
+<script>
+(function () {
+  'use strict';
+  const GC = window.GC = {};
+
+  /* ============================================================
+     SMALL HELPERS
+     ============================================================ */
+  const esc = v => escapeHtml(v);
+  const n = v => Number(v) || 0;
+  const r2 = v => Math.round(n(v) * 100) / 100;
+  const pctW = v => (Math.round(n(v) * 100) / 100) + '%';                 // 18  -> "18%"
+  const pctF = v => (Math.round(n(v) * 1000) / 10).toLocaleString('en-IN') + '%';   // 0.123 -> "12.3%"
+  const qty = v => n(v).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+  const rupee = v => '₹ ' + money(v);
+  const today = () => (typeof todayStr === 'function') ? todayStr() : new Date().toISOString().slice(0, 10);
+  const curFirm = () => window.__ACTIVE_FIRM_ID__ || (typeof state !== 'undefined' && state.activeFirmId) || '';
+  const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const badge = s => s ? `<span class="badge ${slug(s)}">${esc(s)}</span>` : '';
+
+  function rpc(fn) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    return new Promise((resolve, reject) => {
+      google.script.run.withSuccessHandler(resolve)
+        .withFailureHandler(e => reject(new Error((e && e.message) || 'Request failed.')))[fn].apply(null, args);
+    });
+  }
+
+  /* ============================================================
+     DROPDOWN LISTS  (from the Settings sheet; people can still type any other value)
+     ============================================================ */
+  const LISTS = {
+    status:  ['Awarded', 'In Progress', 'On Hold', 'Completed', 'Closed'],
+    unit:    ['Nos', 'Bags', 'Kg', 'Tonne', 'Cum', 'Sqm', 'Rmt', 'Litre', 'Bundle', 'Set', 'Mtr'],
+    labour:  ['Skilled', 'Semi-skilled', 'Unskilled', 'Supervisor', 'Operator / Driver', 'Other'],
+    expense: ['Transport', 'Machinery / Equipment Hire', 'Fuel', 'Site Overhead', 'Permits & Fees', 'Insurance',
+              'Bank Guarantee Charges', 'Subcontractor', 'Repairs & Maintenance', 'Office / Admin', 'Miscellaneous'],
+    pay:     ['Paid', 'Pending', 'Partial']
+  };
+
+  /* ============================================================
+     PAGE / ENTITY DEFINITIONS
+     col types: text | date | money | pct (18 = 18%) | frac (0.18 = 18%) | qty | badge
+     ============================================================ */
+  const UI = {
+    contracts: {
+      tab: 'gcContracts', title: 'Contracts', singular: 'Contract', id: 'ContractId',
+      cols: [
+        { k: 'ContractId', l: 'Work Order ID' }, { k: 'WorkOrderNo', l: 'Work Order No.' },
+        { k: 'Client', l: 'Department / Client' }, { k: 'Description', l: 'Work Description', wrap: true },
+        { k: 'StartDate', l: 'Start', t: 'date' }, { k: 'EndDate', l: 'End', t: 'date' },
+        { k: 'ContractValue', l: 'Value excl. GST (₹)', t: 'money', tot: 1 }, { k: 'GstPercent', l: 'GST %', t: 'pct' },
+        { k: 'ValueInclGst', l: 'Value incl. GST (₹)', t: 'money', tot: 1 }, { k: 'EmdPaid', l: 'EMD Paid (₹)', t: 'money', tot: 1 },
+        { k: 'PerfSecurity', l: 'Perf. Security (₹)', t: 'money', tot: 1 },
+        { k: 'BudgetedProfit', l: 'Budgeted Profit (₹)', t: 'money', tot: 1 }, { k: 'BudgetedMargin', l: 'Budgeted Margin', t: 'frac' },
+        { k: 'Status', l: 'Status', t: 'badge' }
+      ],
+      fields: [
+        { name: 'ContractId', label: 'Work Order', type: 'workorder', required: true,
+          hint: 'Pick a work order from Sales > Work Orders. Its details fill in below and you can still edit them. Every cost and bill links to it.' },
+        { name: 'WorkOrderNo', label: 'Work Order / Tender No.' },
+        { name: 'Client', label: 'Department / Client', cls: 'two' },
+        { name: 'Description', label: 'Work Description', type: 'textarea', cls: 'full' },
+        { name: 'StartDate', label: 'Start Date', type: 'date' }, { name: 'EndDate', label: 'End Date', type: 'date' },
+        { name: 'ContractValue', label: 'Contract Value excl. GST (₹)', type: 'number' },
+        { name: 'GstPercent', label: 'GST %', type: 'pct', def: 18 },
+        { name: 'EmdPaid', label: 'EMD Paid (₹)', type: 'number' },
+        { name: 'PerfSecurityPercent', label: 'Performance Security %', type: 'pct' },
+        { name: 'BudgetMaterial', label: 'Budget: Material (₹)', type: 'number' },
+        { name: 'BudgetLabour', label: 'Budget: Labour (₹)', type: 'number' },
+        { name: 'BudgetOther', label: 'Budget: Other Expenses (₹)', type: 'number' },
+        { name: 'Status', label: 'Status', list: 'status', def: 'Awarded' },
+        { name: 'Remarks', label: 'Remarks', type: 'textarea', cls: 'full' }
+      ]
+    },
+    materials: {
+      tab: 'gcMaterials', title: 'Materials', singular: 'Material purchase', id: 'RowId', byContract: true,
+      cols: [
+        { k: 'Date', l: 'Date', t: 'date' }, { k: 'ContractId', l: 'Work Order', t: 'contract' }, { k: 'Item', l: 'Material / Item', wrap: true },
+        { k: 'Vendor', l: 'Vendor / Supplier' }, { k: 'InvoiceNo', l: 'Invoice No.' },
+        { k: 'Qty', l: 'Qty', t: 'qty' }, { k: 'Unit', l: 'Unit' }, { k: 'Rate', l: 'Rate (₹)', t: 'money' },
+        { k: 'Taxable', l: 'Taxable (₹)', t: 'money', tot: 1 }, { k: 'GstPercent', l: 'GST %', t: 'pct' },
+        { k: 'GstAmount', l: 'GST (₹)', t: 'money', tot: 1 }, { k: 'Total', l: 'Total incl. GST (₹)', t: 'money', tot: 1 },
+        { k: 'PaymentStatus', l: 'Payment', t: 'badge' }
+      ],
+      fields: [
+        { name: 'Date', label: 'Date', type: 'date', def: 'TODAY' }, { name: 'ContractId', label: 'Work Order (contract)', type: 'contract', required: true },
+        { name: 'Item', label: 'Material / Item', required: true, cls: 'two' },
+        { name: 'Vendor', label: 'Vendor / Supplier' }, { name: 'InvoiceNo', label: 'Invoice No.' },
+        { name: 'Qty', label: 'Qty', type: 'number' }, { name: 'Unit', label: 'Unit', list: 'unit', def: 'Nos' },
+        { name: 'Rate', label: 'Rate per Unit (₹)', type: 'number' },
+        { name: 'GstPercent', label: 'GST %', type: 'pct', hint: 'Leave 0 if the supplier charged no GST.' },
+        { name: 'PaymentStatus', label: 'Payment Status', list: 'pay', def: 'Paid' }
+      ]
+    },
+    labour: {
+      tab: 'gcLabour', title: 'Labour', singular: 'Labour entry', id: 'RowId', byContract: true,
+      cols: [
+        { k: 'Date', l: 'Date / Period End', t: 'date' }, { k: 'ContractId', l: 'Work Order', t: 'contract' },
+        { k: 'Worker', l: 'Worker / Gang / Contractor' }, { k: 'Category', l: 'Category' },
+        { k: 'Days', l: 'Days / Units', t: 'qty' }, { k: 'RatePerDay', l: 'Rate / Day (₹)', t: 'money' },
+        { k: 'Wages', l: 'Wages (₹)', t: 'money', tot: 1 }, { k: 'OtherAmount', l: 'PF / ESI / Other (₹)', t: 'money', tot: 1 },
+        { k: 'Total', l: 'Total Labour Cost (₹)', t: 'money', tot: 1 }, { k: 'PaymentStatus', l: 'Payment', t: 'badge' },
+        { k: 'Remarks', l: 'Remarks', wrap: true }
+      ],
+      fields: [
+        { name: 'Date', label: 'Date / Period End', type: 'date', def: 'TODAY' }, { name: 'ContractId', label: 'Work Order (contract)', type: 'contract', required: true },
+        { name: 'Worker', label: 'Worker / Gang / Labour Contractor', required: true, cls: 'two' },
+        { name: 'Category', label: 'Category', list: 'labour' },
+        { name: 'Days', label: 'Days / Units', type: 'number' }, { name: 'RatePerDay', label: 'Rate per Day (₹)', type: 'number' },
+        { name: 'OtherAmount', label: 'PF / ESI / Bonus / Other (₹)', type: 'number', hint: 'Labour carries no GST here; put statutory contributions in this box.' },
+        { name: 'PaymentStatus', label: 'Payment Status', list: 'pay', def: 'Paid' },
+        { name: 'Remarks', label: 'Remarks', type: 'textarea', cls: 'full' }
+      ]
+    },
+    expenses: {
+      tab: 'gcExpenses', title: 'Other Expenses', singular: 'Expense', id: 'RowId', byContract: true,
+      cols: [
+        { k: 'Date', l: 'Date', t: 'date' }, { k: 'ContractId', l: 'Work Order', t: 'contract' }, { k: 'Category', l: 'Category' },
+        { k: 'Description', l: 'Description', wrap: true }, { k: 'PaidTo', l: 'Paid To' }, { k: 'BillNo', l: 'Bill No.' },
+        { k: 'Taxable', l: 'Taxable (₹)', t: 'money', tot: 1 }, { k: 'GstPercent', l: 'GST %', t: 'pct' },
+        { k: 'GstAmount', l: 'GST (₹)', t: 'money', tot: 1 }, { k: 'Total', l: 'Total incl. GST (₹)', t: 'money', tot: 1 },
+        { k: 'PaymentStatus', l: 'Payment', t: 'badge' }
+      ],
+      fields: [
+        { name: 'Date', label: 'Date', type: 'date', def: 'TODAY' }, { name: 'ContractId', label: 'Work Order (contract)', type: 'contract', required: true },
+        { name: 'Category', label: 'Category', list: 'expense', required: true },
+        { name: 'Description', label: 'Description', cls: 'two' },
+        { name: 'PaidTo', label: 'Paid To' }, { name: 'BillNo', label: 'Bill No.' },
+        { name: 'Taxable', label: 'Taxable Amount (₹)', type: 'number' }, { name: 'GstPercent', label: 'GST %', type: 'pct' },
+        { name: 'PaymentStatus', label: 'Payment Status', list: 'pay', def: 'Paid' }
+      ]
+    },
+    billing: {
+      tab: 'gcBilling', title: 'Billing & Payments', singular: 'Bill', id: 'RowId', byContract: true,
+      cols: [
+        { k: 'Date', l: 'Bill Date', t: 'date' }, { k: 'ContractId', l: 'Work Order', t: 'contract' }, { k: 'BillNo', l: 'Bill No.' },
+        { k: 'BillValue', l: 'Bill excl. GST (₹)', t: 'money', tot: 1 }, { k: 'GstPercent', l: 'GST %', t: 'pct' },
+        { k: 'GstAmount', l: 'GST (₹)', t: 'money', tot: 1 }, { k: 'Gross', l: 'Gross incl. GST (₹)', t: 'money', tot: 1 },
+        { k: 'Tds', l: 'Income-tax TDS (₹)', t: 'money', tot: 1 }, { k: 'GstTds', l: 'GST-TDS (₹)', t: 'money', tot: 1 },
+        { k: 'Retention', l: 'Retention Held (₹)', t: 'money', tot: 1 }, { k: 'OtherDeductions', l: 'Other Deductions (₹)', t: 'money', tot: 1 },
+        { k: 'NetPayable', l: 'Net Payable (₹)', t: 'money', tot: 1 }, { k: 'AmountReceived', l: 'Received (₹)', t: 'money', tot: 1 },
+        { k: 'DateReceived', l: 'Date Received', t: 'date' }, { k: 'BalanceDue', l: 'Balance Due (₹)', t: 'money', tot: 1 }
+      ],
+      fields: [
+        { name: 'Date', label: 'Bill Date', type: 'date', def: 'TODAY' }, { name: 'ContractId', label: 'Work Order (contract)', type: 'contract', required: true },
+        { name: 'BillNo', label: 'Bill No. (RA / Final)', required: true },
+        { name: 'BillValue', label: 'Bill Value excl. GST (₹)', type: 'number' },
+        { name: 'GstPercent', label: 'GST %', type: 'pct', hint: 'Filled from the contract when you pick one; change if this bill differs.' },
+        { name: 'TdsPercent', label: 'Income-tax TDS %', type: 'pct', hint: 'Set as per your work order.' },
+        { name: 'GstTdsPercent', label: 'GST-TDS %', type: 'pct' },
+        { name: 'RetentionPercent', label: 'Retention / Security %', type: 'pct' },
+        { name: 'OtherDeductions', label: 'Other Deductions (₹) — penalty, recovery', type: 'number' },
+        { name: 'AmountReceived', label: 'Amount Received (₹)', type: 'number', hint: 'What actually reached your bank for this bill.' },
+        { name: 'DateReceived', label: 'Date Received', type: 'date' },
+        { name: 'Remarks', label: 'Remarks', type: 'textarea', cls: 'full' }
+      ]
+    }
+  };
+  const TAB_TO_ENTITY = {};
+  Object.keys(UI).forEach(k => { UI[k].key = k; TAB_TO_ENTITY[UI[k].tab] = k; });
+  const PAGES = ['gcSummary'].concat(Object.keys(TAB_TO_ENTITY));
+
+  GC.handles = tab => PAGES.indexOf(tab) > -1;
+
+  /* ============================================================
+     STATE + LOADING
+     ============================================================ */
+  GC.cache = { firm: null, data: null };
+  GC.filters = {};          // per tab: { contract:'', q:'' }
+  const host = () => document.getElementById('tab-content');
+  const fresh = () => GC.cache.data && GC.cache.firm === curFirm();
+
+  function load(force) {
+    const firm = curFirm();
+    if (!force && fresh()) return Promise.resolve(GC.cache.data);
+    return rpc('gcGetData').then(d => { GC.cache = { firm: firm, data: d }; return d; });
+  }
+  function setData(d) { GC.cache = { firm: curFirm(), data: d }; }
+
+  GC.render = function (tab) {
+    if (fresh()) { draw(tab); return; }
+    host().innerHTML = '<div class="panel"><div class="empty-hint">⏳ Loading Govt Contracts…</div></div>';
+    load(true).then(() => { if (GC.handles(state.activeTab)) draw(state.activeTab); })
+      .catch(err => {
+        host().innerHTML = `<div class="panel"><div class="empty-hint">⚠️ ${esc(err.message)}<br><br><button class="btn small" onclick="GC.refresh()">Try again</button></div></div>`;
+      });
+  };
+  GC.refresh = function () {
+    showLoading(true);
+    load(true).then(() => { showLoading(false); toast('Refreshed ✅', 'success'); if (GC.handles(state.activeTab)) draw(state.activeTab); })
+      .catch(e => { showLoading(false); toast(e.message, 'error'); });
+  };
+  function draw(tab) {
+    if (tab === 'gcSummary') drawSummary(); else drawEntity(TAB_TO_ENTITY[tab]);
+  }
+  function note() {
+    return `<div class="panel gc-note"><b>🏗️ Govt Contracts</b> — a separate book. Nothing here is counted in the main Dashboard, Sales, Purchases, Bank, GST tracker or Directors' accounts.
+      &nbsp;·&nbsp; <a onclick="GC.openImport()">📥 Import from Excel tracker</a> &nbsp;·&nbsp; <a onclick="GC.refresh()">↻ Refresh</a></div>`;
+  }
+
+  /* ============================================================
+     TABLE RENDERING
+     ============================================================ */
+  function cell(c, row) {
+    const v = row[c.k];
+    switch (c.t) {
+      case 'date':  return esc(fmtDate(v));
+      case 'money': return money(v);
+      case 'pct':   return pctW(v);
+      case 'frac':  return pctF(v);
+      case 'qty':   return qty(v);
+      case 'badge': return badge(v);
+      case 'contract': return esc(cLabel(v));
+      default:      return esc(v);
+    }
+  }
+  const contractsList = () => (GC.cache.data && GC.cache.data.contracts) || [];
+  const cLabel = id => { const c = contractsList().find(x => x.ContractId === id); return (c && c.WorkOrderNo) ? c.WorkOrderNo : (id || ''); };
+  const contractOpt = c => (c.WorkOrderNo || c.ContractId) + (c.Client ? ' — ' + c.Client : '') + (c.Description ? ' — ' + String(c.Description).slice(0, 40) : '');
+  const woList = () => (typeof state !== 'undefined' && state.data && state.data.workOrders) || [];
+  const woLabel = w => (w.WorkOrderNo || w.WorkOrderId) + ' — ' + customerName(w.CustomerId) + (w.Description ? ' — ' + String(w.Description).slice(0, 40) : '') + ' — ₹ ' + money(w.BaseAmount);
+  const isoDate = v => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); return m ? m[1] : ''; };
+  const isNumCol = c => ['money', 'pct', 'frac', 'qty'].indexOf(c.t) > -1;
+
+  function tableHtml(def, rows, withActions) {
+    const head = '<th style="width:38px; cursor:default;">#</th>' + def.cols.map(c => `<th style="cursor:default;">${esc(c.l)}</th>`).join('') +
+      (withActions ? '<th class="actions-col">Actions</th>' : '');
+    const body = rows.length ? rows.map((r, i) => {
+      const id = r[def.id];
+      return `<tr><td class="num m-serial" style="color:#94a3b8; font-weight:700;">${i + 1}</td>` +
+        def.cols.map(c => `<td data-label="${esc(c.l)}" class="${isNumCol(c) ? 'num' : ''} ${c.wrap ? 'wrap' : ''}">${cell(c, r)}</td>`).join('') +
+        (withActions ? `<td class="actions-col"><div class="row-actions"><button class="btn ghost small" onclick="GC.edit('${esc(def.key)}','${esc(id)}')">Edit</button><button class="btn danger small" onclick="GC.del('${esc(def.key)}','${esc(id)}')">Delete</button></div></td>` : '') + '</tr>';
+    }).join('') : `<tr><td colspan="${def.cols.length + 2}"><div class="empty-hint">📭 No records found.</div></td></tr>`;
+    const hasTot = def.cols.some(c => c.tot);
+    const foot = (rows.length && hasTot) ? `<tfoot><tr class="gc-foot"><td></td>${def.cols.map((c, i) => {
+      if (c.tot) return `<td class="num" data-label="${esc(c.l)}">${money(rows.reduce((a, r) => a + n(r[c.k]), 0))}</td>`;
+      return `<td>${i === 0 ? 'TOTAL' : ''}</td>`;
+    }).join('')}${withActions ? '<td class="actions-col"></td>' : ''}</tr></tfoot>` : '';
+    return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
+  }
+
+  function filteredRows(key) {
+    const def = UI[key], f = GC.filters[def.tab] || {};
+    let rows = GC.cache.data[key].map((r, i) => ({ r: r, i: i }));
+    if (def.byContract && f.contract) rows = rows.filter(x => x.r.ContractId === f.contract);
+    const q = String(f.q || '').trim().toLowerCase();
+    if (q) rows = rows.filter(x => def.cols.some(c => (String(x.r[c.k] == null ? '' : x.r[c.k]) + (c.t === 'contract' ? ' ' + cLabel(x.r[c.k]) : '')).toLowerCase().indexOf(q) > -1));
+    if (def.byContract) {          // newest first; same-day entries: latest added first
+      rows.sort((a, b) => (b.r.Date || '').localeCompare(a.r.Date || '') || b.i - a.i);
+    }
+    return rows.map(x => x.r);
+  }
+  function exportCols(def) { return def.cols.map(c => ({ key: c.k, label: c.l })); }
+  function exportShape(def, rows) {
+    return rows.map(r => { const o = {}; def.cols.forEach(c => {
+      o[c.k] = c.t === 'contract' ? cLabel(r[c.k]) : c.t === 'date' ? r[c.k] : (c.t === 'money' ? r2(r[c.k]) : (c.t === 'frac' ? r2(n(r[c.k]) * 100) : r[c.k])); }); return o; });
+  }
+
+  function drawEntity(key) {
+    const def = UI[key];
+    const f = GC.filters[def.tab] = GC.filters[def.tab] || { contract: '', q: '' };
+    const contractOpts = ['<option value="">All contracts</option>'].concat(GC.cache.data.contracts.map(c =>
+      `<option value="${esc(c.ContractId)}" ${f.contract === c.ContractId ? 'selected' : ''}>${esc(contractOpt(c))}</option>`)).join('');
+    host().innerHTML = `${note()}
+      <div class="panel">
+        <div class="panel-head"><h3 id="gc-count"></h3>
+          <div class="toolbar">
+            ${def.byContract ? `<select class="inline-select" onchange="GC.setFilter('${def.tab}','contract',this.value)">${contractOpts}</select>` : ''}
+            <input class="search-box" placeholder="🔍 Search…" value="${esc(f.q)}" oninput="GC.setFilter('${def.tab}','q',this.value)" />
+          </div></div>
+        <div class="toolbar" style="margin-bottom:10px;">
+          <button class="btn ghost small" onclick="GC.exportEntity('${key}','csv')">CSV</button>
+          <button class="btn ghost small" onclick="GC.exportEntity('${key}','excel')">Excel</button>
+          <button class="btn ghost small" onclick="GC.exportEntity('${key}','pdf')">PDF</button>
+          <button class="btn small" onclick="GC.add('${key}')">➕ Add ${esc(def.singular)}</button>
+        </div>
+        <div id="gc-table-area"></div>
+      </div>`;
+    drawTable(key);
+  }
+  function drawTable(key) {
+    const def = UI[key], rows = filteredRows(key), all = GC.cache.data[key].length;
+    const t = document.getElementById('gc-table-area'); if (!t) return;
+    t.innerHTML = tableHtml(def, rows, true);
+    const h = document.getElementById('gc-count'); if (h) h.textContent = `${def.title} (${rows.length}${rows.length !== all ? ' of ' + all : ''})`;
+  }
+  GC.setFilter = function (tab, k, v) {
+    (GC.filters[tab] = GC.filters[tab] || {})[k] = v;
+    drawTable(TAB_TO_ENTITY[tab]);        // only the table is redrawn, so the search box keeps focus
+  };
+  GC.exportEntity = function (key, format) {
+    const def = UI[key];
+    exportRows('govt-' + key, 'Govt Contracts — ' + def.title, exportCols(def), exportShape(def, filteredRows(key)), format);
+  };
+
+  /* ============================================================
+     SUMMARY PAGE  (same columns and rules as the Excel "Summary" sheet)
+     ============================================================ */
+  const SUMMARY_COLS = [
+    { k: 'ContractId', l: 'Work Order', t: 'contract' }, { k: 'Client', l: 'Department / Client' },
+    { k: 'ContractValue', l: 'Contract Value excl. GST (₹)', t: 'money' }, { k: 'Billed', l: 'Billed so far excl. GST (₹)', t: 'money' },
+    { k: 'BilledPct', l: '% Billed', t: 'frac' }, { k: 'NetPayable', l: 'Net Payable by Client (₹)', t: 'money' },
+    { k: 'Received', l: 'Received (₹)', t: 'money' }, { k: 'Outstanding', l: 'Outstanding from Client (₹)', t: 'money' },
+    { k: 'RetentionHeld', l: 'Retention Held (₹)', t: 'money' }, { k: 'MaterialCost', l: 'Material Cost (₹)', t: 'money' },
+    { k: 'LabourCost', l: 'Labour Cost (₹)', t: 'money' }, { k: 'OtherCost', l: 'Other Expenses (₹)', t: 'money' },
+    { k: 'TotalCost', l: 'Total Cost (₹)', t: 'money' }, { k: 'Profit', l: 'Profit so far (₹)', t: 'money' },
+    { k: 'ProfitMargin', l: 'Profit Margin', t: 'frac' }, { k: 'Budget', l: 'Budgeted Cost (₹)', t: 'money' },
+    { k: 'BudgetUsed', l: 'Cost as % of Budget', t: 'frac' }, { k: 'GstCollected', l: 'GST Collected (₹)', t: 'money' },
+    { k: 'GstPaid', l: 'GST Paid on Purchases (₹)', t: 'money' }, { k: 'NetGstPayable', l: 'Net GST Payable (₹)', t: 'money' },
+    { k: 'Alert', l: 'Alert' }
+  ];
+  function alertBadge(a) {
+    const cls = a === 'OK' ? 'paid' : (a === 'Near budget limit' ? 'pending' : 'notreceived');
+    return `<span class="badge ${cls}">${esc(a)}</span>`;
+  }
+  function neg(v) { return n(v) < 0 ? ' style="color:#dc2626;font-weight:700;"' : ''; }
+
+  function drawSummary() {
+    const S = GC.cache.data.summary, T = S.totals, rows = S.rows;
+    const kpi = (title, value, sub, ico, accent, cls) => `<div class="card kpi-card"><div class="kpi-top"><span class="kpi-chip accent-${accent}">${ICONS[ico] || ''}</span><span class="kpi-title">${title}</span></div>
+      <div class="kpi-value ${cls || ''}">${value}</div><div class="kpi-sub">${sub}</div></div>`;
+    const signCls = v => (typeof signClass === 'function') ? signClass(v) : '';
+    const cards = [
+      kpi('Total Contract Value', rupee(T.ContractValue), rows.length + ' contract' + (rows.length === 1 ? '' : 's') + ' · excl. GST', 'workOrders', 'blue'),
+      kpi('Billed so far', rupee(T.Billed), pctF(T.BilledPct) + ' of contract value', 'bills', 'blue'),
+      kpi('Received', rupee(T.Received), 'Net payable ₹ ' + money(T.NetPayable), 'paymentsIn', 'green'),
+      kpi('Outstanding from Client', rupee(T.Outstanding), 'Retention held ₹ ' + money(T.RetentionHeld), 'ledger', 'orange', signCls(T.Outstanding)),
+      kpi('Total Cost', rupee(T.TotalCost), 'Budget ₹ ' + money(T.Budget) + ' · used ' + pctF(T.BudgetUsed), 'expensesOut', 'orange'),
+      kpi('Profit so far', rupee(T.Profit), 'Margin ' + pctF(T.ProfitMargin) + ' on billing', 'chart', 'green', signCls(T.Profit)),
+      kpi('Net GST Payable', rupee(T.NetGstPayable), 'Collected ₹ ' + money(T.GstCollected) + ' · paid ₹ ' + money(T.GstPaid), 'gst', 'violet')
+    ].join('');
+
+    const body = rows.length ? rows.map((r, i) => `<tr><td class="num m-serial" style="color:#94a3b8; font-weight:700;">${i + 1}</td>` +
+      SUMMARY_COLS.map(c => {
+        let h;
+        if (c.k === 'Alert') h = alertBadge(r.Alert);
+        else if (c.k === 'BudgetUsed') {
+          const w = Math.min(100, Math.round(n(r.BudgetUsed) * 100)), col = n(r.BudgetUsed) > 1 ? '#dc2626' : (n(r.BudgetUsed) > 0.9 ? '#d97706' : '#10b981');
+          h = `<div class="gc-minibar"><div style="font-weight:700;">${pctF(r.BudgetUsed)}</div><div class="bar-track"><div class="bar-fill" style="width:${w}%;background:${col};"></div></div></div>`;
+        } else h = cell(c, r);
+        const extra = (c.k === 'Profit' || c.k === 'ProfitMargin' || c.k === 'Outstanding') ? neg(r[c.k]) : '';
+        return `<td data-label="${esc(c.l)}" class="${isNumCol(c) ? 'num' : ''}"${extra}>${h}</td>`;
+      }).join('') + '</tr>').join('')
+      : `<tr><td colspan="${SUMMARY_COLS.length + 1}"><div class="empty-hint">📭 No contracts yet. Add one on the Contracts page, or import your Excel tracker.</div></td></tr>`;
+    const foot = rows.length ? `<tfoot><tr class="gc-foot"><td></td>${SUMMARY_COLS.map((c, i) => {
+      if (i === 0) return '<td>TOTAL</td>';
+      if (c.k === 'Alert' || c.k === 'Client') return '<td></td>';
+      return `<td class="num" data-label="${esc(c.l)}">${c.t === 'frac' ? pctF(T[c.k]) : money(T[c.k])}</td>`;
+    }).join('')}</tr></tfoot>` : '';
+
+    host().innerHTML = `${note()}
+      <div class="toolbar" style="margin-bottom:14px;">
+        <button class="btn" onclick="GC.add('contracts')">➕ Add Contract</button>
+        <button class="btn secondary" onclick="GC.openImport()">📥 Import from Excel tracker</button>
+        <button class="btn ghost" onclick="GC.exportAll()">⬇ Export everything (Excel)</button>
+      </div>
+      <div class="kpi-section"><div class="grid">${cards}</div></div>
+      <div class="panel">
+        <div class="panel-head"><h3>Contract-wise Financial Summary</h3>
+          <div class="toolbar">
+            <button class="btn ghost small" onclick="GC.exportSummary('csv')">CSV</button>
+            <button class="btn ghost small" onclick="GC.exportSummary('excel')">Excel</button>
+            <button class="btn ghost small" onclick="GC.exportSummary('pdf')">PDF</button>
+          </div></div>
+        <div class="toolbar" style="margin-bottom:10px; align-items:center; gap:10px;">
+          <label style="font-size:12px;font-weight:700;color:#475569;">Is GST paid on purchases claimable as input credit (ITC)?</label>
+          <select class="inline-select" onchange="GC.setItc(this.value)">
+            <option value="Yes" ${S.itcClaimable === 'Yes' ? 'selected' : ''}>Yes</option><option value="No" ${S.itcClaimable === 'No' ? 'selected' : ''}>No</option></select>
+        </div>
+        <p class="status" style="margin-top:-2px;"><b>Yes</b>: costs exclude GST and Net GST = collected − paid. &nbsp;<b>No</b>: purchase GST is added to cost.
+          Alerts: <b>Over budget</b> above 100% of budget, <b>Near budget limit</b> above 90%, <b>Costs exceed billing</b> when profit is negative.</p>
+        <div class="table-wrap"><table><thead><tr><th style="width:38px;cursor:default;">#</th>${SUMMARY_COLS.map(c => `<th style="cursor:default;">${esc(c.l)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${foot}</table></div>
+      </div>`;
+  }
+  GC.setItc = function (v) {
+    showLoading(true);
+    rpc('gcSetItc', v).then(d => { showLoading(false); setData(d); toast('Setting saved ✅', 'success'); draw('gcSummary'); })
+      .catch(e => { showLoading(false); toast(e.message, 'error'); draw('gcSummary'); });
+  };
+  GC.exportSummary = function (format) {
+    const S = GC.cache.data.summary;
+    const rows = S.rows.map(r => { const o = {}; SUMMARY_COLS.forEach(c => { o[c.k] = c.t === 'contract' ? cLabel(r[c.k]) : c.t === 'money' ? r2(r[c.k]) : (c.t === 'frac' ? r2(n(r[c.k]) * 100) + '%' : r[c.k]); }); return o; });
+    exportRows('govt-contract-summary', 'Govt Contracts — Contract-wise Summary', SUMMARY_COLS.map(c => ({ key: c.k, label: c.l })), rows, format);
+  };
+  GC.exportAll = function () {
+    if (typeof XLSX === 'undefined') { toast('Excel library not loaded — check internet.', 'error'); return; }
+    const D = GC.cache.data, wb = XLSX.utils.book_new();
+    const sheet = (name, cols, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.map(r => { const o = {}; cols.forEach(c => { o[c.l] = c.t === 'contract' ? cLabel(r[c.k]) : c.t === 'frac' ? r2(n(r[c.k]) * 100) : (c.t === 'money' ? r2(r[c.k]) : r[c.k]); }); return o; })), name);
+    sheet('Summary', SUMMARY_COLS, D.summary.rows);
+    Object.keys(UI).forEach(k => sheet(UI[k].title.replace(/[^A-Za-z ]/g, '').slice(0, 30), UI[k].cols, D[k]));
+    XLSX.writeFile(wb, 'govt-contracts-' + today() + '.xlsx');
+    toast('Exported all Govt Contracts data ⬇️', 'success');
+  };
+
+  /* ============================================================
+     ADD / EDIT FORM
+     ============================================================ */
+  const PREVIEW = {
+    contracts: v => { const val = n(v.ContractValue), g = val * n(v.GstPercent) / 100;
+      return [['GST', g], ['Value incl. GST', val + g], ['Performance security', val * n(v.PerfSecurityPercent) / 100],
+              ['Budgeted profit', val - n(v.BudgetMaterial) - n(v.BudgetLabour) - n(v.BudgetOther)]]; },
+    materials: v => { const t = n(v.Qty) * n(v.Rate), g = t * n(v.GstPercent) / 100; return [['Taxable', t], ['GST', g], ['Total', t + g]]; },
+    labour: v => { const w = n(v.Days) * n(v.RatePerDay); return [['Wages', w], ['Total labour cost', w + n(v.OtherAmount)]]; },
+    expenses: v => { const g = n(v.Taxable) * n(v.GstPercent) / 100; return [['GST', g], ['Total', n(v.Taxable) + g]]; },
+    billing: v => { const b = n(v.BillValue), g = b * n(v.GstPercent) / 100, tds = b * n(v.TdsPercent) / 100, gt = b * n(v.GstTdsPercent) / 100,
+        ret = b * n(v.RetentionPercent) / 100, net = b + g - tds - gt - ret - n(v.OtherDeductions);
+      return [['GST', g], ['Gross', b + g], ['Income-tax TDS', tds], ['GST-TDS', gt], ['Retention held', ret], ['Net payable', net], ['Balance due', net - n(v.AmountReceived)]]; }
+  };
+
+  function fieldHtml(f, val, isEdit, key) {
+    const cls = 'field ' + (f.cls || '');
+    const hint = f.hint ? `<div class="hint">💡 ${esc(f.hint)}</div>` : '';
+    const lab = `<label>${esc(f.label)}${f.required ? '*' : ''}</label>`;
+    const req = f.required ? 'required' : '';
+    if (f.type === 'contract') {
+      const cs = GC.cache.data.contracts;
+      if (!cs.length) return `<div class="${cls}">${lab}<div class="hint">No contracts yet — add a work order as a contract first (Govt Contracts → Contracts).</div></div>`;
+      const opts = ['<option value="">— Select contract —</option>'].concat(cs.map(c =>
+        `<option value="${esc(c.ContractId)}" ${val === c.ContractId ? 'selected' : ''}>${esc(contractOpt(c))}</option>`));
+      return `<div class="${cls}">${lab}<select name="${f.name}" ${req}>${opts.join('')}</select>${hint}</div>`;
+    }
+    if (f.type === 'workorder') {
+      if (isEdit) return `<div class="${cls}">${lab}<input name="${f.name}" value="${esc(val)}" readonly style="background:#f1f5f9;" />${hint}</div>`;
+      const used = {}; contractsList().forEach(c => { used[c.ContractId] = 1; });
+      const wos = woList().filter(w => !used[w.WorkOrderId]);
+      if (!wos.length) return `<div class="${cls}">${lab}<div class="hint">⚠️ ${woList().length ? 'Every work order is already a contract.' : 'No work orders found.'} Add the work order in Sales → Work Orders first.</div></div>`;
+      return `<div class="${cls}">${lab}<select name="${f.name}" required><option value="">— Select work order —</option>${wos.map(w => `<option value="${esc(w.WorkOrderId)}">${esc(woLabel(w))}</option>`).join('')}</select>${hint}</div>`;
+    }
+    if (f.type === 'textarea') return `<div class="${cls}">${lab}<textarea name="${f.name}">${esc(val)}</textarea>${hint}</div>`;
+    const lock = (isEdit && f.lockOnEdit) ? 'readonly style="background:#f1f5f9;"' : '';
+    if (f.list) return `<div class="${cls}">${lab}<input name="${f.name}" list="gc-dl-${f.list}" value="${esc(val)}" ${req} autocomplete="off" />${hint}</div>`;
+    const type = f.type === 'date' ? 'date' : ((f.type === 'number' || f.type === 'pct') ? 'number' : 'text');
+    const extra = f.type === 'pct' ? 'step="any" min="0" max="100"' : (type === 'number' ? 'step="any"' : '');
+    const ph = f.placeholder ? `placeholder="${esc(f.placeholder)}"` : '';
+    return `<div class="${cls}">${lab}<input name="${f.name}" type="${type}" ${extra} ${ph} ${lock} value="${esc(val)}" ${req} />${hint}</div>`;
+  }
+  function openForm(key, existing) {
+    const def = UI[key], isEdit = !!existing, filt = (GC.filters[def.tab] || {}).contract || '';
+    if (def.byContract && !GC.cache.data.contracts.length) { toast('Add a contract first.', 'error'); return; }
+    const vals = {};
+    def.fields.forEach(f => {
+      if (existing) vals[f.name] = existing[f.name];
+      else vals[f.name] = f.def === 'TODAY' ? today() : (f.def != null ? f.def : (f.name === 'ContractId' ? filt : ''));
+    });
+    // numeric zeros look better blank in a new form
+    if (!isEdit) def.fields.forEach(f => { if ((f.type === 'number' || f.type === 'pct') && vals[f.name] === 0) vals[f.name] = ''; });
+    const lists = Object.keys(LISTS).map(k => `<datalist id="gc-dl-${k}">${LISTS[k].map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>`).join('');
+    document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" id="modal-overlay" onclick="if(event.target.id==='modal-overlay') closeModal()">
+      <div class="modal modal-lg"><div class="modal-head"><h3>${isEdit ? '✏️ Edit' : '➕ Add'} ${esc(def.singular)}</h3><button class="modal-close" onclick="closeModal()">&times;</button></div>
+      <form id="entity-form">${def.fields.map(f => fieldHtml(f, vals[f.name], isEdit, key)).join('')}
+        <div class="gc-preview" id="gc-preview"></div>
+        <div class="modal-actions" style="flex-basis:100%;"><button type="button" class="btn ghost" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn">✔ ${isEdit ? 'Save Changes' : 'Add ' + esc(def.singular)}</button></div></form>${lists}</div></div>`;
+    document.addEventListener('keydown', onModalEsc);
+    const form = document.getElementById('entity-form');
+    const read = () => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = v; }); return o; };
+    const refresh = () => {
+      const pv = PREVIEW[key]; if (!pv) return;
+      document.getElementById('gc-preview').innerHTML = pv(read()).map(p => `<span>${esc(p[0])}: <b>₹ ${money(p[1])}</b></span>`).join('');
+    };
+    form.addEventListener('input', refresh);
+    form.addEventListener('change', e => {
+      // New bill: take GST % from the chosen contract (only while the box is still empty / zero)
+      if (key === 'billing' && !isEdit && e.target.name === 'ContractId') {
+        const c = GC.cache.data.contracts.find(x => x.ContractId === e.target.value), g = form.querySelector('[name="GstPercent"]');
+        if (c && g && !n(g.value)) g.value = c.GstPercent;
+      }
+      // New contract: copy details from the chosen work order (still editable afterwards)
+      if (key === 'contracts' && !isEdit && e.target.name === 'ContractId') {
+        const w = woList().find(x => x.WorkOrderId === e.target.value);
+        if (w) {
+          const put = (name, v) => { const el = form.querySelector('[name="' + name + '"]'); if (el) el.value = v == null ? '' : v; };
+          put('WorkOrderNo', w.WorkOrderNo); put('Client', customerName(w.CustomerId)); put('Description', w.Description);
+          put('StartDate', isoDate(w.Date)); put('EndDate', isoDate(w.DueDate));
+          put('ContractValue', n(w.BaseAmount) || ''); put('GstPercent', w.GSTPercent == null || w.GSTPercent === '' ? 18 : n(w.GSTPercent));
+        }
+      }
+      refresh();
+    });
+    refresh();
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const payload = read();
+      if (isEdit) payload[def.id] = existing[def.id];
+      showLoading(true);
+      rpc(isEdit ? 'gcUpdate' : 'gcAdd', key, payload).then(d => {
+        showLoading(false); closeModal(); setData(d);
+        toast(`${def.singular} ${isEdit ? 'updated' : 'added'} ✅`, 'success');
+        if (GC.handles(state.activeTab)) draw(state.activeTab);
+      }).catch(e => { showLoading(false); toast(e.message, 'error'); });
+    });
+  }
+  const findRow = (key, id) => GC.cache.data[key].find(r => String(r[UI[key].id]) === String(id));
+  GC.add = function (key) { openForm(key, null); };
+  GC.edit = function (key, id) { const r = findRow(key, id); if (r) openForm(key, r); };
+  GC.del = function (key, id) {
+    const def = UI[key];
+    openConfirmModal(`Delete this ${def.singular.toLowerCase()} (${id})? This cannot be undone.`, () => {
+      showLoading(true);
+      rpc('gcDelete', key, id).then(d => {
+        showLoading(false); setData(d); toast(def.singular + ' deleted 🗑️', 'success');
+        if (GC.handles(state.activeTab)) draw(state.activeTab);
+      }).catch(e => { showLoading(false); toast(e.message, 'error'); });
+    });
+  };
+
+  /* ============================================================
+     EXCEL IMPORT  (reads the Govt_Contract_Finance_Tracker.xlsx layout in the browser)
+     ============================================================ */
+  const SHEET_NAMES = { contracts: 'Contracts', materials: 'Materials', labour: 'Labour', expenses: 'Expenses', billing: 'Billing' };
+  // header text (letters/digits/%/₹ only, lower-case) -> field. Computed columns are deliberately absent.
+  const HEADERS = {
+    contracts: [[/^contractid/, 'ContractId'], [/^(workorder|tender)/, 'WorkOrderNo'], [/^(department|client)/, 'Client'],
+      [/^(workdescription|description)/, 'Description'], [/^startdate/, 'StartDate'], [/^enddate/, 'EndDate'],
+      [/^contractvalueexcl/, 'ContractValue'], [/^gst%$/, 'GstPercent'], [/^emd/, 'EmdPaid'],
+      [/^performancesecurity%/, 'PerfSecurityPercent'], [/^budgetmaterial/, 'BudgetMaterial'], [/^budgetlabour/, 'BudgetLabour'],
+      [/^budget(other|expenses)/, 'BudgetOther'], [/^status/, 'Status'], [/^remarks/, 'Remarks']],
+    materials: [[/^date/, 'Date'], [/^contractid/, 'ContractId'], [/^(material|item)/, 'Item'], [/^vendor/, 'Vendor'],
+      [/^invoice/, 'InvoiceNo'], [/^(qty|quantity)/, 'Qty'], [/^unit$/, 'Unit'], [/^rate/, 'Rate'], [/^gst%$/, 'GstPercent'], [/^payment/, 'PaymentStatus']],
+    labour: [[/^date/, 'Date'], [/^contractid/, 'ContractId'], [/^worker/, 'Worker'], [/^category/, 'Category'], [/^days/, 'Days'],
+      [/^rateperday/, 'RatePerDay'], [/^pf/, 'OtherAmount'], [/^payment/, 'PaymentStatus'], [/^remarks/, 'Remarks']],
+    expenses: [[/^date/, 'Date'], [/^contractid/, 'ContractId'], [/^category/, 'Category'], [/^description/, 'Description'],
+      [/^paidto/, 'PaidTo'], [/^billno/, 'BillNo'], [/^taxable/, 'Taxable'], [/^gst%$/, 'GstPercent'], [/^payment/, 'PaymentStatus']],
+    billing: [[/^(billdate|date$)/, 'Date'], [/^contractid/, 'ContractId'], [/^billno/, 'BillNo'], [/^billvalue/, 'BillValue'], [/^gst%$/, 'GstPercent'],
+      [/^incometaxtds%/, 'TdsPercent'], [/^gsttds%/, 'GstTdsPercent'], [/^retention.*%$/, 'RetentionPercent'], [/^otherdeductions/, 'OtherDeductions'],
+      [/^amountreceived/, 'AmountReceived'], [/^datereceived/, 'DateReceived'], [/^remarks/, 'Remarks']]
+  };
+  const PCT_FIELDS = ['GstPercent', 'PerfSecurityPercent', 'TdsPercent', 'GstTdsPercent', 'RetentionPercent'];
+  const DATE_FIELDS = ['StartDate', 'EndDate', 'Date', 'DateReceived'];
+  const normHeader = h => String(h == null ? '' : h).toLowerCase().replace(/[^a-z0-9%₹]/g, '');
+
+  function cellValue(field, cell) {
+    if (!cell || cell.v === undefined || cell.v === null || cell.t === 'e') return '';
+    let v = cell.v;
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    if (typeof v === 'string') {
+      v = v.trim();
+      if (PCT_FIELDS.indexOf(field) > -1) { const m = v.match(/^([\d.]+)\s*%$/); if (m) return Number(m[1]); }
+      return v;
+    }
+    if (typeof v !== 'number') return '';
+    if (DATE_FIELDS.indexOf(field) > -1) {                        // Excel serial -> YYYY-MM-DD (UTC maths, no time-zone shift)
+      return new Date(Math.round((Math.floor(v) - 25569) * 86400000)).toISOString().slice(0, 10);
+    }
+    if (PCT_FIELDS.indexOf(field) > -1) {                         // Excel keeps 18% as 0.18; this ERP keeps 18
+      const isPct = cell.z ? /%/.test(cell.z) : (v > 0 && v < 1);
+      return isPct ? Math.round(v * 100 * 1e6) / 1e6 : v;
+    }
+    return v;
+  }
+
+  // Pure function (no DOM): XL = the SheetJS object, data = Uint8Array / ArrayBuffer of the .xlsx
+  function parseTracker(XL, data) {
+    const wb = XL.read(data, { type: 'array', cellNF: true });
+    const out = { payload: {}, counts: {}, warnings: [] };
+    Object.keys(SHEET_NAMES).forEach(key => {
+      out.payload[key] = []; out.counts[key] = 0;
+      const name = Object.keys(wb.Sheets).find(s => s.trim().toLowerCase() === SHEET_NAMES[key].toLowerCase());
+      if (!name) { out.warnings.push('Sheet "' + SHEET_NAMES[key] + '" was not found — skipped.'); return; }
+      const ws = wb.Sheets[name];
+      if (!ws['!ref']) return;
+      const range = XL.utils.decode_range(ws['!ref']);
+      let headerRow = -1, colField = {};
+      for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 11) && headerRow < 0; r++) {
+        const cf = {}, used = {};
+        for (let c = range.s.c; c <= range.e.c; c++) {
+          const cl = ws[XL.utils.encode_cell({ r: r, c: c })];
+          if (!cl || cl.v == null) continue;
+          const nh = normHeader(cl.v), hit = HEADERS[key].find(m => m[0].test(nh));
+          if (hit && !used[hit[1]]) { cf[c] = hit[1]; used[hit[1]] = true; }
+        }
+        if (used.ContractId && Object.keys(cf).length >= 4) { headerRow = r; colField = cf; }
+      }
+      if (headerRow < 0) { out.warnings.push('Could not find the header row on sheet "' + name + '" — skipped.'); return; }
+      for (let r = headerRow + 1; r <= range.e.r; r++) {
+        const rec = { _row: r + 1 }; let any = false;
+        Object.keys(colField).forEach(c => {
+          const f = colField[c], v = cellValue(f, ws[XL.utils.encode_cell({ r: r, c: Number(c) })]);
+          if (v !== '') any = true;
+          rec[f] = v;
+        });
+        if (any) out.payload[key].push(rec);          // rows holding only formulas (empty template rows) are ignored
+      }
+      out.counts[key] = out.payload[key].length;
+    });
+    return out;
+  }
+  GC._parseTracker = parseTracker;   // exposed for testing
+
+  let pending = null;          // parsed rows from the chosen file
+  const normNo = v => slug(v);
+  GC.openImport = function () {
+    pending = null;
+    document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" id="modal-overlay" onclick="if(event.target.id==='modal-overlay') closeModal()">
+      <div class="modal"><div class="modal-head"><h3>📥 Import from Excel tracker</h3><button class="modal-close" onclick="closeModal()">&times;</button></div>
+      <div class="gc-pad">
+        <p>Choose your <b>Govt_Contract_Finance_Tracker.xlsx</b>. Its sheets are added to <b>${esc(getFirmName() || 'the selected company')}</b>.
+          Then match each contract in the file to a work order already in your ERP. Nothing is overwritten, and importing the same file twice will not create duplicates.</p>
+        <input type="file" id="gc-file" accept=".xlsx,.xlsm" onchange="GC.onFile(this)" />
+        <div id="gc-import-preview"></div>
+        <div class="modal-actions" style="margin-top:14px;"><button type="button" class="btn ghost" onclick="closeModal()">Cancel</button>
+          <button type="button" class="btn" id="gc-import-go" disabled onclick="GC.runImport()">Import</button></div>
+      </div></div></div>`;
+    document.addEventListener('keydown', onModalEsc);
+  };
+  GC.onFile = function (input) {
+    const box = document.getElementById('gc-import-preview'), go = document.getElementById('gc-import-go');
+    pending = null; go.disabled = true;
+    const file = input.files && input.files[0]; if (!file) { box.innerHTML = ''; return; }
+    if (typeof XLSX === 'undefined') { box.innerHTML = '<div class="gc-list">Excel library not loaded — check your internet connection and reload.</div>'; return; }
+    box.innerHTML = '<p>Reading file…</p>';
+    file.arrayBuffer().then(buf => {
+      const res = parseTracker(XLSX, new Uint8Array(buf));
+      const total = Object.keys(res.counts).reduce((a, k) => a + res.counts[k], 0);
+      let html = `<div class="gc-counts">${Object.keys(SHEET_NAMES).map(k => `<span class="date-chip active">${esc(SHEET_NAMES[k])}: ${res.counts[k]}</span>`).join('')}</div>` +
+        (res.warnings.length ? `<div class="gc-list">${res.warnings.map(w => '<div>⚠️ ' + esc(w) + '</div>').join('')}</div>` : '');
+      if (!total) { box.innerHTML = html + '<div class="gc-list">No data rows found in this file.</div>'; return; }
+      pending = res.payload;
+      const wos = woList(), used = {}; contractsList().forEach(c => { used[c.ContractId] = 1; });
+      const opts = (sel) => '<option value="">— skip this contract —</option>' + wos.map(w =>
+        `<option value="${esc(w.WorkOrderId)}" ${sel === w.WorkOrderId ? 'selected' : ''}>${esc(woLabel(w))}${used[w.WorkOrderId] ? ' (already a contract)' : ''}</option>`).join('');
+      html += `<p><b>Match each contract to a work order</b> (matched automatically by Work Order No. where possible):</p>
+        <div class="gc-map">${pending.contracts.map((c, i) => {
+          const guess = wos.find(w => normNo(w.WorkOrderNo) && normNo(w.WorkOrderNo) === normNo(c.WorkOrderNo)) || wos.find(w => w.WorkOrderId === c.ContractId);
+          return `<div><b>${esc(c.ContractId)}</b><br><span style="color:#64748b;">${esc(c.WorkOrderNo || '')} ${esc(c.Client || '')}</span></div>
+            <select class="inline-select" data-code="${esc(c.ContractId)}" onchange="GC.onMap()">${opts(guess ? guess.WorkOrderId : '')}</select>`;
+        }).join('')}</div><div id="gc-map-msg"></div>`;
+      box.innerHTML = html; GC.onMap();
+    }).catch(e => { box.innerHTML = `<div class="gc-list">Could not read this file: ${esc(e.message || e)}</div>`; });
+  };
+  function mapping() {
+    const m = {}, seen = {}; let dup = false;
+    document.querySelectorAll('#gc-import-preview select[data-code]').forEach(sel => {
+      if (!sel.value) return;
+      if (seen[sel.value]) dup = true; seen[sel.value] = 1;
+      m[String(sel.dataset.code).trim().toLowerCase()] = sel.value;
+    });
+    return { map: m, dup: dup, count: Object.keys(m).length };
+  }
+  GC.onMap = function () {
+    const r = mapping(), go = document.getElementById('gc-import-go'), msg = document.getElementById('gc-map-msg');
+    if (!msg) return;
+    msg.innerHTML = r.dup ? '<div class="gc-list">⚠️ Each work order can be used for one contract only. Change one of the selections.</div>'
+      : (r.count ? '' : '<div class="gc-list">Pick at least one work order to import.</div>');
+    go.disabled = r.dup || !r.count;
+  };
+  GC.runImport = function () {
+    if (!pending) return;
+    const r = mapping(); if (r.dup || !r.count) return;
+    const woById = {}; woList().forEach(w => { woById[w.WorkOrderId] = w; });
+    const lc = v => String(v || '').trim().toLowerCase(), payload = {}; let dropped = 0;
+    payload.contracts = pending.contracts.filter(c => r.map[lc(c.ContractId)]).map(c => {
+      const w = woById[r.map[lc(c.ContractId)]] || {};
+      return Object.assign({}, c, { ContractId: r.map[lc(c.ContractId)],
+        WorkOrderNo: c.WorkOrderNo || w.WorkOrderNo || '', Client: c.Client || customerName(w.CustomerId) || '', Description: c.Description || w.Description || '' });
+    });
+    ['materials', 'labour', 'expenses', 'billing'].forEach(k => {
+      payload[k] = [];
+      pending[k].forEach(row => { const id = r.map[lc(row.ContractId)]; if (id) payload[k].push(Object.assign({}, row, { ContractId: id })); else dropped++; });
+    });
+    showLoading(true);
+    rpc('gcImport', payload).then(res => {
+      showLoading(false); setData(res.data); const rp = res.report;
+      const line = o => Object.keys(SHEET_NAMES).map(k => o[k] ? `${o[k]} ${SHEET_NAMES[k].toLowerCase()}` : '').filter(Boolean).join(', ') || 'none';
+      document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" id="modal-overlay" onclick="if(event.target.id==='modal-overlay') closeModal()">
+        <div class="modal"><div class="modal-head"><h3>${rp.errors.length ? '⚠️' : '✅'} Import finished</h3><button class="modal-close" onclick="closeModal()">&times;</button></div>
+        <div class="gc-pad"><p><b>Added:</b> ${esc(line(rp.added))}<br><b>Skipped (already in the app):</b> ${esc(line(rp.skipped))}
+          ${dropped ? `<br><b>Left out:</b> ${dropped} entr${dropped === 1 ? 'y' : 'ies'} belonging to contracts you chose to skip` : ''}</p>
+          ${rp.errors.length ? `<p><b>${rp.errors.length} row(s) had problems and were not imported:</b></p><div class="gc-list">${rp.errors.map(e => '<div>' + esc(e) + '</div>').join('')}</div>` : ''}
+          <div class="modal-actions" style="margin-top:14px;"><button class="btn" onclick="closeModal()">Done</button></div></div></div></div>`;
+      if (GC.handles(state.activeTab)) draw(state.activeTab);
+    }).catch(e => { showLoading(false); toast(e.message, 'error'); });
+  };
+})();
+</script>

@@ -22,8 +22,34 @@ function isShared(cfg) {
   return SHARED_SHEETS.indexOf(cfg.name) > -1;
 }
 
+// Every date is stored as YYYY-MM-DD, whatever the user typed / the Excel file held.
+// Without this, "07/07/2026" or an Excel serial number sorts in the wrong place and
+// breaks the date filters. Day-first (Indian) order is assumed for dd/mm/yyyy.
+const DATE_COLUMNS = ['Date', 'DueDate', 'GSTR1FiledDate', 'GSTR3BFiledDate'];
+function normDate(v) {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+  const s = String(v).trim();
+  if (!s) return '';
+  const p = n => String(n).padStart(2, '0');
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);                    // 2026-07-07 (also 2026-07-07T..)
+  if (m) return m[1] + '-' + p(m[2]) + '-' + p(m[3]);
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/);              // 07/07/2026, 7-7-2026
+  if (m) return m[3] + '-' + p(m[2]) + '-' + p(m[1]);
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2})$/);               // 07/07/26
+  if (m) return (2000 + parseInt(m[3], 10)) + '-' + p(m[2]) + '-' + p(m[1]);
+  if (/^\d{5}(\.\d+)?$/.test(s)) {                                     // Excel serial date
+    const n = parseFloat(s);
+    if (n > 20000 && n < 80000) return new Date(Math.round((n - 25569) * 86400 * 1000)).toISOString().slice(0, 10);
+  }
+  const d = new Date(s);                                                // "7 Jul 2026", "Jul 7, 2026"
+  if (!isNaN(d)) return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  return s;                                                             // unknown text: keep as typed
+}
+
 function coerceValue(cfg, col, v) {
   if (cfg.numeric && cfg.numeric.indexOf(col) > -1) return num(v);
+  if (DATE_COLUMNS.indexOf(col) > -1) return normDate(v);
   return v === null || v === undefined ? '' : v;
 }
 
@@ -274,7 +300,7 @@ async function getAttachment(id) {
 }
 
 module.exports = {
-  today, num, normKey, isShared, coerceValue, computeBillTotal, autoRoundOff, computeBillAmounts, defaultStatus,
+  today, num, normKey, normDate, isShared, coerceValue, computeBillTotal, autoRoundOff, computeBillAmounts, defaultStatus,
   parseItems, itemsTotal, normalizeItemsPayload,
   buildRowFromPayload, payloadToObject, nextIdNum, makeId, rowsToObjects,
   findExisting, addRecord, updateRecord, deleteRecord, setSingleField,

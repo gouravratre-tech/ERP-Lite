@@ -3,13 +3,17 @@
 <head>
   <base target="_top" />
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c2340" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>KGS Engineering Works — ERP Lite</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
   <script>window.__INITIAL_PAGE__ = "<?= initialPage ?>";</script>
@@ -20,6 +24,8 @@
   <div id="loading-overlay" class="hidden"><div class="spinner"></div></div>
   <div id="modal-root"></div>
   <div id="print-root"></div>
+  <div class="nav-backdrop" onclick="closeNav()"></div>
+  <nav class="bottom-nav" id="bottom-nav"></nav>
 
   <div class="layout">
     <!-- LEFT SIDEBAR -->
@@ -39,7 +45,7 @@
     // KGS ERP Lite — Build 2026-09-22
     // SAP-style grouped navigation + professional cockpit dashboard
     // ============================================================
-    const ERP_VERSION = '2026-10-03';
+    const ERP_VERSION = '2026-11-18';
     console.log('KGS ERP Lite v' + ERP_VERSION + ' loaded');
     // ============================================================
     // GLOBAL STATE
@@ -53,7 +59,7 @@
       selectedRows: {}, // { entityKey: { id: true, ... } } — checkbox selections for bulk delete
       data: { customers: [], suppliers: [], workOrders: [], purchaseOrders: [], inventory: [], paymentsIn: [], expensesOut: [],
               cashBook: [], quotations: [], bills: [], purchaseBills: [], gstReturns: [], directorsBook: [],
-              bankAccounts: [], bankBalances: [],
+              bankAccounts: [], bankBalances: [], templates: [],
               dashboard: {}, company: null, directors: [], directorsSummary: null, attachmentsFolder: null },
       alloc: { customers: {}, suppliers: {} }, exports: {}, ledgerRows: [], ledgerCustomerName: ''
     };
@@ -85,6 +91,7 @@
       financeGroup:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M17 6.5c0-2-2.2-3-5-3s-5 1-5 3 1.8 2.6 5 3.3 5 1.5 5 3.7-2.2 3-5 3-5-1-5-3"/></svg>',
       masterGroup:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M12 12 3 7"/><path d="M12 12l9-5"/><path d="M12 12v10"/></svg>',
       bankBalances:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19"/><path d="M6 15h4"/></svg>',
+      profile:        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>',
       chart:          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15v-4"/><path d="M12 17V8"/><path d="M17 17v-6"/></svg>'
     };
 
@@ -102,10 +109,19 @@
       purchaseOrders: { label: 'Purchase Orders',    icon: ICONS.purchaseOrders },
       purchaseBills:  { label: 'Purchase Bills',     icon: ICONS.purchaseBills },
       expensesOut:    { label: 'Expenses & Payments Out', icon: ICONS.expensesOut },
-      cashBook:       { label: 'Cash Book',          icon: ICONS.cashBook },
+      cashDashboard:  { label: 'Cash Dashboard',     icon: ICONS.chart },
+      cashBook:       { label: 'Cash Ledger',        icon: ICONS.cashBook },
       bankBalances:   { label: 'Bank Balances',      icon: ICONS.bankBalances },
       gst:            { label: 'GST Filing Tracker', icon: ICONS.gst },
-      directors:      { label: "Directors' Accounts", icon: ICONS.directors }
+      directors:      { label: "Directors' Accounts", icon: ICONS.directors },
+      profile:        { label: 'Company Profile',    icon: ICONS.profile },
+      // Govt Contracts module (separate book — see Contracts_Module.html). Not part of the Dashboard.
+      gcSummary:      { label: 'Contract Summary',   icon: ICONS.chart },
+      gcContracts:    { label: 'Contracts',          icon: ICONS.workOrders },
+      gcMaterials:    { label: 'Materials',          icon: ICONS.inventory },
+      gcLabour:       { label: 'Labour',             icon: ICONS.directors },
+      gcExpenses:     { label: 'Other Expenses',     icon: ICONS.expensesOut },
+      gcBilling:      { label: 'Billing & Payments', icon: ICONS.bills }
     };
 
     // Sidebar groups — same order a real ERP (SAP) presents its modules
@@ -114,7 +130,10 @@
       { title: 'Customers & Suppliers',     items: ['customers', 'suppliers', 'inventory'] },
       { title: 'Sales',                     items: ['quotations', 'workOrders', 'bills', 'paymentsIn', 'ledger'] },
       { title: 'Purchases',                 items: ['purchaseOrders', 'purchaseBills', 'expensesOut', 'supplierLedger'] },
-      { title: 'Accounts & Compliance',     items: ['cashBook', 'bankBalances', 'gst', 'directors'] }
+      { title: 'Accounts & Compliance',     items: ['bankBalances', 'gst', 'directors'] },
+      { title: 'Cash (Separate)',           items: ['cashDashboard', 'cashBook'] },
+      { title: 'Govt Contracts (Separate)', items: ['gcSummary', 'gcContracts', 'gcMaterials', 'gcLabour', 'gcExpenses', 'gcBilling'] },
+      { title: 'Company',                   items: ['profile'] }
     ];
 
     // Flat list kept in sync for the rest of the app (tab lookup, router, deep-links)
@@ -321,21 +340,24 @@
         cashBook: { idField: 'CashEntryId', label: 'Cash Entry', dataKey: 'cashBook', sheet: 'CashBook', dateKey: 'Date',
           add: 'addCashEntry', update: 'updateCashEntry', del: 'deleteCashEntry',
           columns: [
-            { key: 'Date', label: 'Date', render: fmtDate }, { key: 'Type', label: 'Type', render: v => badge(v) },
-            { key: 'Category', label: 'Category' }, { key: 'ReferenceNo', label: 'Ref' },
-            { key: 'Amount', label: 'Amount', render: money, numeric: true }
+            { key: 'Date', label: 'Date', render: fmtDate },
+            { key: 'Category', label: 'Particulars' }, { key: 'ReferenceNo', label: 'Ref' },
+            { key: '_In', label: 'Cash In', numeric: true, render: v => v ? '<span style="color:#047857;font-weight:700;">' + money(v) + '</span>' : '' },
+            { key: '_Out', label: 'Cash Out', numeric: true, render: v => v ? '<span style="color:#dc2626;font-weight:700;">' + money(v) + '</span>' : '' },
+            { key: '_Balance', label: 'Balance', numeric: true, render: v => '<b>' + money(v) + '</b>' },
+            { key: 'Notes', label: 'Notes', wrap: true }
           ],
           fields: [
             { name: 'date', key: 'Date', label: 'Date', type: 'date', required: true },
             { name: 'type', key: 'Type', label: 'Type', type: 'select', options: ['IN', 'OUT'], required: true },
             { name: 'category', key: 'Category', label: 'Category', required: true,
-              hint: 'Tip: mention a director\'s name (e.g. Gourav Prasad Ratre) and it is auto-posted to the Directors Book.' },
+              hint: 'Cash entries are kept separate — they never affect the main dashboard, bank or Directors\' Book.' },
             { name: 'amount', key: 'Amount', label: 'Amount', type: 'number', required: true },
             { name: 'referenceNo', key: 'ReferenceNo', label: 'Reference No' },
             { name: 'notes', key: 'Notes', label: 'Notes', type: 'textarea', cls: 'full' }
           ],
           bulkColumns: ['Date', 'Type', 'Category', 'ReferenceNo', 'Amount', 'Notes'],
-          bulkSample: ['2026-07-07', 'IN', 'Cash received from Kamal Prasad Ratre', 'RCP-12', '25000', 'Director names auto-post to Directors Book']
+          bulkSample: ['2026-07-07', 'IN', 'Cash received', 'RCP-12', '25000', 'Cash entries stay separate from the main dashboard']
         },
         quotations: { idField: 'QuotationId', label: 'Quotation', dataKey: 'quotations', sheet: 'Quotations', dateKey: 'Date',
           add: 'addQuotation', update: 'updateQuotation', del: 'deleteQuotation', printable: 'quotation', attachment: true,
@@ -529,7 +551,7 @@
     function billGstAmount(r) { return (Number(r.TotalAmount) || 0) - (Number(r.BaseAmount) || 0) - (Number(r.RoundOff) || 0); }
     function fmtDate(v) {
       if (!v) return '';
-      const s = String(v);
+      const s = dateSortKey(v);   // understands old dd/mm/yyyy & Excel-serial rows too, so they never display swapped
       const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
       if (m) return m[3] + '/' + m[2] + '/' + m[1];
       const d = new Date(v);
@@ -1135,9 +1157,21 @@
     // Clicking a column heading still overrides this with that column's sort.
     // ============================================================
     function idNumOf_(v) { const m = String(v || '').match(/(\d+)\s*$/); return m ? parseInt(m[1], 10) : 0; }
+    // Turns any stored date (2026-07-07, 07/07/2026, Excel serial, "7 Jul 2026") into YYYY-MM-DD
+    // so old / imported rows sort and filter correctly too. Day-first for dd/mm/yyyy.
+    function dateSortKey(v) {
+      if (v === null || v === undefined || v === '') return '';
+      const s = String(v).trim(), p = n => String(n).padStart(2, '0');
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return m[1] + '-' + p(m[2]) + '-' + p(m[3]);
+      m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/); if (m) return m[3] + '-' + p(m[2]) + '-' + p(m[1]);
+      m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2})$/); if (m) return (2000 + parseInt(m[3], 10)) + '-' + p(m[2]) + '-' + p(m[1]);
+      if (/^\d{5}(\.\d+)?$/.test(s)) { const n = parseFloat(s); if (n > 20000 && n < 80000) return new Date(Math.round((n - 25569) * 86400000)).toISOString().slice(0, 10); }
+      const d = new Date(s); if (!isNaN(d)) return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+      return s;
+    }
     function sortNewestFirst(rows, dateKey, idField) {
       return (rows || []).slice().sort((a, b) =>
-        String(b[dateKey] || '').localeCompare(String(a[dateKey] || '')) ||
+        dateSortKey(b[dateKey]).localeCompare(dateSortKey(a[dateKey])) ||
         (idField ? idNumOf_(b[idField]) - idNumOf_(a[idField]) : 0));
     }
 
@@ -1186,7 +1220,7 @@
       const f = state.dateFilters[entityKey] || {};
       if (!f.from && !f.to) return rows;
       return rows.filter(r => {
-        const d = String(r[dateKey] || '');
+        const d = dateSortKey(r[dateKey]);
         if (!d) return false;
         if (f.from && d < f.from) return false;
         if (f.to && d > f.to) return false;
@@ -1205,6 +1239,10 @@
         }));
       }
       rows = applyDateRange(rows, entityKey, cfg.dateKey || 'Date');
+      if (entityKey === 'cashBook') {            // ledger columns: In / Out / running balance (over ALL entries, not just filtered)
+        const map = cashLedgerMap();
+        rows = rows.map(r => Object.assign({}, r, map[r.CashEntryId] || {}));
+      }
       return sortNewestFirst(rows, cfg.dateKey || 'Date', cfg.idField); // newest date on top (column-heading sort overrides)
     }
     function onSearch(entityKey, value) {
@@ -1227,7 +1265,10 @@
     }
     function toggleSort(entityKey, key) {
       const current = state.sort[entityKey];
-      state.sort[entityKey] = current && current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' };
+      // 1st click ascending, 2nd descending, 3rd goes back to the default (newest date on top)
+      if (!current || current.key !== key) state.sort[entityKey] = { key, dir: 'asc' };
+      else if (current.dir === 'asc') state.sort[entityKey] = { key, dir: 'desc' };
+      else delete state.sort[entityKey];
       renderTabContent();
     }
     function dateFilterToolbar(entityKey) {
@@ -1256,7 +1297,7 @@
           const col = cfg.columns.find(c => c.key === sort.key);
           let av = a[sort.key], bv = b[sort.key];
           if (col && col.numeric) { av = Number(av) || 0; bv = Number(bv) || 0; }
-          else if (/date/i.test(sort.key)) { av = String(av || ''); bv = String(bv || ''); }
+          else if (/date/i.test(sort.key)) { av = dateSortKey(av); bv = dateSortKey(bv); }
           else { av = String(av || '').toLowerCase(); bv = String(bv || '').toLowerCase(); }
           if (av < bv) return sort.dir === 'asc' ? -1 : 1;
           if (av > bv) return sort.dir === 'asc' ? 1 : -1;
@@ -1273,21 +1314,21 @@
       const headHtml = `<th style="width:34px; cursor:default;" title="Select all"><input type="checkbox" class="row-check" ${allSelected ? 'checked' : ''} onchange="toggleSelectAllRows('${entityKey}', this.checked, ${visibleIdsJson})" /></th>` +
         `<th style="width:40px; cursor:default;" title="Serial No.">#</th>` + cfg.columns.map(col => {
         const isSorted = sort && sort.key === col.key;
-        const arrow = isSorted ? (sort.dir === 'asc' ? '▲' : '▼') : '';
+        const arrow = isSorted ? (sort.dir === 'asc' ? '▲' : '▼') : (!sort && col.key === (cfg.dateKey || 'Date') ? '▼' : '');
         return `<th onclick="toggleSort('${entityKey}','${col.key}')">${col.label}<span class="arrow">${arrow}</span></th>`;
       }).join('') + `<th class="actions-col">Actions</th>`;
 
       const bodyHtml = rows.length ? rows.map((row, idx) => {
-        const cells = `<td class="num" style="color:#94a3b8; font-weight:700;">${idx + 1}</td>` + cfg.columns.map(col => {
+        const cells = `<td class="num m-serial" style="color:#94a3b8; font-weight:700;">${idx + 1}</td>` + cfg.columns.map(col => {
           const raw = row[col.key];
           const display = col.render ? col.render(raw, row) : escapeHtml(raw);
-          return `<td class="${col.wrap ? 'wrap' : ''} ${col.numeric ? 'num' : ''}">${display}</td>`;
+          return `<td data-label="${escapeHtml(col.label)}" class="${col.wrap ? 'wrap' : ''} ${col.numeric ? 'num' : ''}">${display}</td>`;
         }).join('');
         const id = row[cfg.idField];
         const isChecked = !!selMap[String(id)];
         const rowJson = JSON.stringify(row).replace(/'/g, '&#39;');
         const printBtn = cfg.printable ? `<button class="btn ghost small icon" title="Print / Download ${cfg.printable === 'bill' ? 'Invoice' : 'Quotation'}" onclick="openPrintChooser('${entityKey}','${id}')">🖨️</button>` : '';
-        return `<tr class="${isChecked ? 'row-selected' : ''}"><td><input type="checkbox" class="row-check" ${isChecked ? 'checked' : ''} onchange="toggleRowSelect('${entityKey}','${id}', this.checked)" /></td>${cells}<td class="actions-col"><div class="row-actions">${printBtn}<button class="btn ghost small" onclick='openEntityModal("${entityKey}", ${rowJson})'>Edit</button><button class="btn danger small" onclick="deleteEntity('${entityKey}','${id}')">Delete</button></div></td></tr>`;
+        return `<tr class="${isChecked ? 'row-selected' : ''}"><td class="m-check" data-label="Select"><input type="checkbox" class="row-check" ${isChecked ? 'checked' : ''} onchange="toggleRowSelect('${entityKey}','${id}', this.checked)" /></td>${cells}<td class="actions-col"><div class="row-actions">${printBtn}<button class="btn ghost small" onclick='openEntityModal("${entityKey}", ${rowJson})'>Edit</button><button class="btn danger small" onclick="deleteEntity('${entityKey}','${id}')">Delete</button></div></td></tr>`;
       }).join('') : `<tr><td colspan="${cfg.columns.length + 3}"><div class="empty-hint">📭 No records found${filtering ? ' for the current filters' : ''}. Try widening the date range or clearing search.</div></td></tr>`;
 
       const rangeLabel = (df.from || df.to) ? `<span class="date-chip active">📅 ${df.from ? fmtDate(df.from) : '…'} → ${df.to ? fmtDate(df.to) : '…'}</span>` : '';
@@ -1376,17 +1417,43 @@
     // ============================================================
     // TABS / DASHBOARD / CHARTS
     // ============================================================
+    // Sidebar shows HEADINGS only; click a heading to open its pages. One heading open at a time.
+    function groupOfTab(k) { const g = NAV_GROUPS.find(g => g.items.indexOf(k) >= 0); return g ? g.title : ''; }
+    function toggleNavGroup(title) {
+      state.openNavGroup = (state.openNavGroup === title) ? '' : title;
+      renderTabs();
+    }
     function renderTabs() {
-      document.getElementById('tabs').innerHTML = NAV_GROUPS.map(g =>
-        `<div class="nav-group">
-          <div class="nav-group-title">${g.title}</div>
-          ${g.items.map(k => {
+      renderBottomNav();
+      if (state.openNavGroup === undefined) state.openNavGroup = groupOfTab(state.activeTab);
+      document.getElementById('tabs').innerHTML = NAV_GROUPS.map(g => {
+        const single = g.items.length === 1;
+        const open = state.openNavGroup === g.title;
+        const hasActive = g.items.indexOf(state.activeTab) >= 0;
+        if (single) {
+          const k = g.items[0], t = TAB_DEFS[k];
+          return `<div class="nav-group"><button class="nav-head nav-single ${state.activeTab === k ? 'active' : ''}" title="${t.label}" onclick="switchTab('${k}')"><span class="t-ico">${t.icon}</span><span class="nh-txt">${g.title}</span></button></div>`;
+        }
+        return `<div class="nav-group ${open ? 'open' : ''}">
+          <button class="nav-head ${hasActive ? 'has-active' : ''}" onclick="toggleNavGroup('${g.title.replace(/'/g, "\\'")}')" aria-expanded="${open}">
+            <span class="nh-txt">${g.title}</span><span class="nh-chev">▾</span></button>
+          <div class="nav-items">${g.items.map(k => {
             const t = TAB_DEFS[k];
             return `<button class="tab-btn ${state.activeTab === k ? 'active' : ''}" title="${t.label}" onclick="switchTab('${k}')"><span class="t-ico">${t.icon}</span><span class="t-txt">${t.label}</span></button>`;
-          }).join('')}
-        </div>`).join('');
+          }).join('')}</div>
+        </div>`;
+      }).join('');
     }
-    function switchTab(tab) { state.activeTab = tab; renderTabs(); renderTabContent(); closeMenus(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    function toggleNav() { document.body.classList.toggle('nav-open'); }
+    function closeNav() { document.body.classList.remove('nav-open'); }
+    function renderBottomNav() {
+      const el = document.getElementById('bottom-nav'); if (!el) return;
+      const items = [['dashboard', 'Home'], ['bills', 'Invoices'], ['paymentsIn', 'Receipts'], ['cashDashboard', 'Cash']];
+      el.innerHTML = items.map(([k, label]) =>
+        `<button class="${state.activeTab === k || (k === 'cashDashboard' && state.activeTab === 'cashBook') ? 'active' : ''}" onclick="switchTab('${k}')"><span class="bn-ico">${TAB_DEFS[k].icon}</span><span>${label}</span></button>`).join('') +
+        `<button onclick="toggleNav()"><span class="bn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><span>Menu</span></button>`;
+    }
+    function switchTab(tab) { state.activeTab = tab; { const gt = groupOfTab(tab); if (gt && NAV_GROUPS.find(g => g.title === gt).items.length > 1) state.openNavGroup = gt; } closeNav(); renderTabs(); renderTabContent(); closeMenus(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
     // ── Toolbar dropdown menus (Import / System) ──
     function toggleMenu(id) {
@@ -1448,12 +1515,9 @@
           ['Paid to Directors',        '₹ ' + money(dirOutTotal),           '',                      'directors',      'Directors\' OUT — also a company outflow', 'directors'],
           ['Payables Outstanding',     '₹ ' + money(d.payable),             signClass(d.payable),    'expensesOut',    'Across all suppliers',                    'suppliers']
         ]},
-        { title: 'Cash &amp; Bank', accent: 'green', cards: [
+        { title: 'Bank &amp; Net Position', accent: 'green', cards: [
           ['Cash in Bank (Current)',   '₹ ' + money(bank.total),      signClass(bank.total),   'bankBalances', bank.accounts.length + ' bank account' + (bank.accounts.length === 1 ? '' : 's') + ' · auto-updated', 'bankBalances'],
-          ['Cash In',                  '₹ ' + money(d.cashIn),        '',                       'cashBook',   'Total receipts',          'paymentsIn'],
-          ['Cash Out',                 '₹ ' + money(d.cashOut),       '',                       'cashBook',   'Total payments',          'expensesOut'],
-          ['Cash Balance',             '₹ ' + money(d.cashBalance),   signClass(d.cashBalance), 'cashBook',   'In hand at present',      'cashBook'],
-          ['Net Position (In − Out)',  '₹ ' + money(d.netPayments),   signClass(d.netPayments), 'paymentsIn', 'Receipts minus payouts',  'chart']
+          ['Net Position (In − Out)',  '₹ ' + money(d.netPayments),   signClass(d.netPayments), 'paymentsIn', 'Receipts minus payouts (cash not included)',  'chart']
         ]},
         { title: 'GST &amp; Compliance', accent: 'violet', cards: [
           ['Output GST Collected',     '₹ ' + money(d.gstOutputCollected), '', 'gst',       'On sales invoices',       'gst'],
@@ -1488,19 +1552,12 @@
 
     function renderCharts() {
       const d = state.data.dashboard || {};
-      const cashIn = Math.max(0, Number(d.cashIn) || 0), cashOut = Math.max(0, Number(d.cashOut) || 0);
-      const cashTotal = cashIn + cashOut, inPct = cashTotal ? Math.round((cashIn / cashTotal) * 100) : 0;
       const billed = Math.max(0, Number(d.totalBilled) || 0), received = Math.max(0, Number(d.totalPaymentsIn) || 0), expenses = Math.max(0, Number(d.totalExpensesOut) || 0);
       const barMax = Math.max(billed, received, expenses, 1);
-      const donutHtml = cashTotal
-        ? `<div class="donut-wrap"><div class="donut" style="background: conic-gradient(#059669 0% ${inPct}%, #e11d48 ${inPct}% 100%);"></div>
-           <div class="legend"><div class="legend-row"><span class="swatch" style="background:#059669;"></span> Cash In: ₹ ${money(cashIn)} (${inPct}%)</div>
-           <div class="legend-row"><span class="swatch" style="background:#e11d48;"></span> Cash Out: ₹ ${money(cashOut)} (${100 - inPct}%)</div></div></div>`
-        : `<div class="empty-hint">No cash entries yet.</div>`;
       const bars = [['Total Billed', billed, 'linear-gradient(90deg,#1d4ed8,#3b82f6)'], ['Payment Received', received, 'linear-gradient(90deg,#047857,#10b981)'], ['Expenses / Paid Out', expenses, 'linear-gradient(90deg,#c2410c,#f97316)']]
         .map(([label, val, grad]) => `<div class="bar-row"><div class="bar-label"><span>${label}</span><span>₹ ${money(val)}</span></div>
           <div class="bar-track"><div class="bar-fill" style="width:${Math.round((val / barMax) * 100)}%; background:${grad};"></div></div></div>`).join('');
-      document.getElementById('charts').innerHTML = `<div class="panel"><h3>Cash Position</h3>${donutHtml}</div><div class="panel"><h3>Billed vs Received vs Expenses</h3>${bars}</div>`;
+      document.getElementById('charts').innerHTML = `<div class="panel"><h3>Billed vs Received vs Expenses</h3>${bars}</div>`;
     }
 
     // ============================================================
@@ -1516,14 +1573,19 @@
       const tabDef = tabs.find(x => x.key === state.activeTab);
       if (headEl && tabDef) headEl.textContent = isDash ? 'Dashboard Overview' : tabDef.label;
       if (isDash) { tabPage.innerHTML = ''; return; } // Dashboard page: show KPIs + charts only
+      if (window.GC && GC.handles(state.activeTab)) { GC.render(state.activeTab); return; } // Govt Contracts module (own data, not in dashboard)
 
       const simpleTabs = ['customers', 'suppliers', 'workOrders', 'purchaseOrders', 'inventory', 'paymentsIn', 'expensesOut', 'cashBook', 'quotations', 'bills', 'purchaseBills'];
       if (simpleTabs.indexOf(state.activeTab) > -1) {
         const balancePanel = state.activeTab === 'paymentsIn' ? renderCustomerBalancePanel()
                            : state.activeTab === 'expensesOut' ? renderSupplierBalancePanel() + renderDirectorOutNote() : '';
-        tabPage.innerHTML = balancePanel + renderEntityPanel(state.activeTab);
+        const cashNote = state.activeTab === 'cashBook'
+          ? '<div class="panel cash-note"><b>💵 Cash Ledger</b> — kept completely separate. These entries are <b>not</b> counted in the main dashboard, earnings, expenses, bank balance or Directors\' Book. <a href="#" onclick="switchTab(\'cashDashboard\');return false;">Open Cash Dashboard →</a></div>' : '';
+        tabPage.innerHTML = balancePanel + cashNote + renderEntityPanel(state.activeTab);
         return;
       }
+      if (state.activeTab === 'profile') { renderProfileTab(); return; }
+      if (state.activeTab === 'cashDashboard') { renderCashDashboard(); return; }
       if (state.activeTab === 'bankBalances') { renderBankTab(); return; }
       if (state.activeTab === 'directors') { renderDirectorsTab(); return; }
       if (state.activeTab === 'gst') { renderGstTab(); return; }
@@ -1534,7 +1596,7 @@
     function simpleTable(headers, rows, noSerial) {
       const serialHead = noSerial ? '' : '<th style="width:38px; cursor:default;">#</th>';
       return `<div class="table-wrap"><table><thead><tr>${serialHead}${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.length
-        ? rows.map((r, i) => `<tr>${noSerial ? '' : `<td class="num" style="color:#94a3b8; font-weight:700;">${i + 1}</td>`}${r.map(c => `<td>${c == null ? '' : c}</td>`).join('')}</tr>`).join('')
+        ? rows.map((r, i) => `<tr>${noSerial ? '' : `<td class="num m-serial" style="color:#94a3b8; font-weight:700;">${i + 1}</td>`}${r.map((c, ci) => `<td data-label="${escapeHtml(headers[ci] || '')}">${c == null ? '' : c}</td>`).join('')}</tr>`).join('')
         : `<tr><td colspan="${headers.length + (noSerial ? 0 : 1)}"><div class="empty-hint">📭 No records found.</div></td></tr>`}</tbody></table></div>`;
     }
 
@@ -1628,30 +1690,72 @@
           .getCustomerLedger(customerId);
       });
     }
+    // Ledger style: party header, Date | Particulars | Debit | Credit | Balance,
+    // Opening Balance row first, Closing Balance row last, period line at the end.
+    function ledgerBalTxt(v) {
+      v = +(Number(v) || 0).toFixed(2);
+      return money(Math.abs(v)) + (v > 0 ? ' Dr' : v < 0 ? ' Cr' : '');
+    }
+    function ledgerParticulars(x) {
+      if (x.Type === 'Bill') return 'GST Sale (Invoice No.: ' + (x.RefNo || '') + ')';
+      const against = x.BillNo ? 'Invoice No.: ' + x.BillNo : 'On Account (no invoice selected)';
+      const txn = x.RefNo ? 'Txn. ID: ' + x.RefNo : (x.PaymentId ? 'Receipt: ' + x.PaymentId : '');
+      if (x.Type === 'TDS')
+        return 'TDS Deducted - ' + against + '\n' + (txn ? '(' + txn + ')' : '') + (x.Notes ? ' ' + x.Notes : '');
+      return 'Payment Received - ' + against + '\n' + [x.Mode, txn].filter(Boolean).join(' - ') + (x.Notes ? ' - ' + x.Notes : '');
+    }
+    function buildLedgerDoc(L) {
+      const co = coInfo();
+      const body = L.lines.map(r => `<tr><td style="white-space:nowrap">${r.date}</td><td>${escapeHtml(r.part).replace(/\n/g, '<br>')}</td><td class="n">${r.dr}</td><td class="n">${r.cr}</td><td class="n">${r.bal}</td></tr>`).join('');
+      return `<div class="doc-page ledger-doc">
+        <div class="ld-co">${escapeHtml(co.name || '')} - Ledger Report</div>
+        <div class="ld-party">${escapeHtml(L.name)}</div>
+        <div class="ld-sub">${escapeHtml(L.address || '')}</div>
+        <div class="ld-sub">${L.gst ? 'GSTIN: ' + escapeHtml(L.gst) : ''}</div>
+        <table class="ld-table"><thead><tr><th>DATE</th><th>PARTICULARS</th><th class="n">DEBIT</th><th class="n">CREDIT</th><th class="n">BALANCE</th></tr></thead>
+        <tbody>
+          <tr class="ld-open"><td></td><td>Opening Balance</td><td></td><td></td><td class="n">${L.opening}</td></tr>
+          ${body}
+          <tr class="ld-close"><td></td><td>Closing Balance</td><td class="n">${money(L.totalDr)}</td><td class="n">${money(L.totalCr)}</td><td class="n">${L.closing}</td></tr>
+        </tbody></table>
+        <div class="ld-foot">${L.period}</div></div>`;
+    }
+    function printLedger() {
+      if (!state.ledgerDoc) { toast('Load a ledger first.', 'error'); return; }
+      showDocModal('📒 Ledger Preview — ' + state.ledgerDoc.name, buildLedgerDoc(state.ledgerDoc));
+    }
     function renderLedger(data) {
       const from = document.getElementById('ledgerFrom').value, to = document.getElementById('ledgerTo').value;
-      let entries = (data.entries || []).filter(x => (!from || String(x.Date) >= from) && (!to || String(x.Date) <= to));
-      let bal = 0;
-      if (from || to) {
-        (data.entries || []).forEach(x => { if (!from || String(x.Date) >= from) return; if (String(x.Date) < from) bal += x.Debit - x.Credit; });
-      }
-      let run = (from || to) ? bal : 0;
-      const rows = entries.map(x => { run += x.Debit - x.Credit; return [fmtDate(x.Date), x.Type, escapeHtml(x.RefNo), x.Description, money(x.Debit), money(x.Credit), money(run)]; });
-      rows.reverse(); // newest first — running balance above was computed oldest → newest, so each row's balance stays correct
-      const totalDebit = entries.reduce((a, x) => a + x.Debit, 0), totalCredit = entries.reduce((a, x) => a + x.Credit, 0);
-      const openingNote = (from || to) ? ` | Opening Balance: ₹ ${money(bal)}` : '';
-      state.ledgerCustomerName = data.customer ? data.customer.Name : '';
+      const all = data.entries || [];
+      let opening = 0;
+      if (from) all.forEach(x => { if (String(x.Date) < from) opening += x.Debit - x.Credit; });
+      const entries = all.filter(x => (!from || String(x.Date) >= from) && (!to || String(x.Date) <= to));
+      let run = opening;
+      const lines = entries.map(x => {
+        run += x.Debit - x.Credit;
+        return { date: fmtDate(x.Date), part: ledgerParticulars(x), dr: x.Debit ? money(x.Debit) : '', cr: x.Credit ? money(x.Credit) : '', bal: ledgerBalTxt(run) };
+      });
+      const totalDr = entries.reduce((a, x) => a + x.Debit, 0), totalCr = entries.reduce((a, x) => a + x.Credit, 0);
+      const cust = data.customer || {};
+      const dates = all.map(x => String(x.Date)).sort();
+      const pFrom = from || (dates[0] || ''), pTo = to || todayStr();
+      state.ledgerCustomerName = cust.Name || '';
+      state.ledgerDoc = { name: cust.Name || 'N/A', address: cust.Address || '', gst: cust.GSTNumber || '',
+        lines: lines, opening: ledgerBalTxt(opening), closing: ledgerBalTxt(run), totalDr: totalDr, totalCr: totalCr,
+        period: 'From ' + fmtDate(pFrom) + ' to ' + fmtDate(pTo) };
+      const exRows = [['', 'Opening Balance', '', '', ledgerBalTxt(opening)]]
+        .concat(lines.map(l => [l.date, l.part.replace(/\n/g, ' '), l.dr, l.cr, l.bal]))
+        .concat([['', 'Closing Balance', money(totalDr), money(totalCr), ledgerBalTxt(run)]]);
       state.exports.ledger = { title: 'Customer Ledger — ' + state.ledgerCustomerName,
-        cols: ['Date', 'Type', 'Ref', 'Description', 'Debit', 'Credit', 'Balance'].map(k => ({ key: k, label: k })), rows: rows };
-      const html = `<div><b>Customer:</b> ${data.customer ? escapeHtml(data.customer.Name) : 'N/A'} (${data.customer ? data.customer.CustomerId : ''})</div>
-        <div style="margin:6px 0 10px; color:#334155;">Total Debit: ₹ ${money(totalDebit)} | Total Credit: ₹ ${money(totalCredit)} | Balance: ₹ ${money(totalDebit - totalCredit + ((from || to) ? bal : 0))}${openingNote}</div>
-        <div class="toolbar" style="margin-bottom:8px;">
+        cols: ['Date', 'Particulars', 'Debit', 'Credit', 'Balance'].map(k => ({ key: k, label: k })), rows: exRows };
+      document.getElementById('ledgerResult').innerHTML = `
+        <div class="toolbar" style="margin-bottom:10px;">
+          <button class="btn small" onclick="printLedger()">🖨️ Print Preview</button>
           <button class="btn ghost small" onclick="exportByKey('ledger','csv')">CSV</button>
           <button class="btn ghost small" onclick="exportByKey('ledger','excel')">Excel</button>
           <button class="btn ghost small" onclick="exportByKey('ledger','pdf')">PDF</button>
         </div>
-        ${simpleTable(['Date', 'Type', 'Ref', 'Description', 'Debit', 'Credit', 'Balance'], rows)}`;
-      document.getElementById('ledgerResult').innerHTML = html;
+        <div class="ledger-wrap">${buildLedgerDoc(state.ledgerDoc)}</div>`;
       setStatus('Ledger loaded ✅');
     }
 
@@ -1777,7 +1881,7 @@
           </div>
           <p class="status" style="margin-top:-4px;">Received (IN): ₹ ${money(totIn)} &nbsp;·&nbsp; Given (OUT): ₹ ${money(totOut)} &nbsp;·&nbsp; Net Balance: ₹ ${money(openBal)}</p>
           ${simpleTable(['Date', 'Type', 'Source', 'Ref', 'Bank', 'Amount', 'Running Balance', 'Notes'], bookRows)}
-          <p class="status" style="margin-top:8px;">💡 Entries are auto-created when a director's name appears in an uploaded <b>bank statement</b> or a <b>cash book</b> entry.</p>
+          <p class="status" style="margin-top:8px;">💡 Entries are auto-created when a director's name appears in an uploaded <b>bank statement</b>.</p>
         </div>
         ${renderEntityPanel('directorsBook')}`;
     }
@@ -1836,15 +1940,16 @@
       if (!rows.length) rows = [{ description: rec.Description || '', hsn: '', qty: 1, unit: 'Nos', rate: fallbackAmount }];
       return rows;
     }
-    function buildDocument(kind, rec, taxMode) {
+    function buildDocument(kind, rec, taxMode, opts) {
       const co = coInfo();
+      const tplClass = opts && (opts.templateId === 'modern' || opts.templateId === 'minimal') ? ' tpl-' + opts.templateId : '';
       const addr = (co.addressLines || []).map(escapeHtml).join('<br>');
-      const bank = co.bank || {};
+      const bank = pickBank_(co, opts);
       const customer = customerById(rec.CustomerId) || {};
       const nl2br = s => escapeHtml(s || '').replace(/\n/g, '<br>');
 
       // Shared elements
-      const logoHtml = `<div class="doc-logo-box">KGS</div>`;
+      const logoHtml = co.logo ? `<div class="doc-logo-box has-img"><img src="${co.logo}" alt="" /></div>` : `<div class="doc-logo-box">${escapeHtml(companyInitials_(co.name))}</div>`;
       const companyInfo = `<div>
         <p class="doc-co-name">${escapeHtml(co.name)}</p>
         <p class="doc-co-meta">
@@ -1852,13 +1957,14 @@
           ${co.pan ? 'Pan No.: ' + escapeHtml(co.pan) + '<br>' : ''}
           ${co.phone ? 'Contact : ' + escapeHtml(co.phone) + '<br>' : ''}
           ${co.email ? 'Email : ' + escapeHtml(co.email) + '<br>' : ''}
+          ${co.website ? 'Web : ' + escapeHtml(co.website) + '<br>' : ''}
           ${co.gstin ? '<b>GSTIN : ' + escapeHtml(co.gstin) + '</b>' : ''}
         </p></div>`;
       const bankInline = (bank.name || bank.account) ? `<div class="doc-bank-inline">
         <b>Bank Details -</b><br>
-        Bank Name &nbsp;&nbsp;&nbsp;: ${escapeHtml(bank.name || '')}<br>
+        ${bank.holder ? 'A/c Holder &nbsp;&nbsp;: ' + escapeHtml(bank.holder) + '<br>' : ''}Bank Name &nbsp;&nbsp;&nbsp;: ${escapeHtml(bank.name || '')}<br>
         Account No. &nbsp;: ${escapeHtml(bank.account || '')}<br>
-        Branch & IFSC : ${escapeHtml(bank.ifsc || '')}</div>` : '';
+        Branch / IFSC : ${escapeHtml([bank.branch, bank.ifsc].filter(Boolean).join(' / '))}${bank.upi ? '<br>UPI &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: ' + escapeHtml(bank.upi) : ''}</div>` : '';
 
       if (kind === 'bill') {
         const base = Number(rec.BaseAmount) || 0;
@@ -1895,7 +2001,7 @@
         }).join('');
         const itemCount = itemRows.reduce((a, it) => a + (Number(it.qty) || 1), 0);
 
-        return `<div class="doc-page">
+        return `<div class="doc-page${tplClass}">
           <div class="doc-page-head"><div class="doc-title-bar">Tax Invoice</div><div class="doc-orig-tag">(Original Copy)</div></div>
           <div class="doc-outer">
           <!-- Header Row -->
@@ -1957,17 +2063,17 @@
               ${bankInline}
             </div>
             <div class="doc-footer-right">
-              <div class="sig-area"></div>
+              <div class="sig-area">${co.signature ? '<img class="doc-sign" src="' + co.signature + '" alt="" />' : ''}</div>
               <div class="for-co">For, ${escapeHtml(co.name)}</div>
             </div>
           </div>
         </div><!-- /doc-outer -->
-        <div class="doc-powered">Powered By KGS ERP Lite</div>
+        ${co.footerText ? '<div class="doc-powered">' + escapeHtml(co.footerText) + '</div>' : ''}
         </div>`;
       }
 
       // ══════════ QUOTATION ══════════
-      const validTill = rec.Date ? fmtDate((() => { const d = new Date(String(rec.Date) + 'T00:00:00'); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 10); })()) : '';
+      const validTill = rec.Date ? fmtDate((() => { const d = new Date(dateSortKey(rec.Date) + 'T00:00:00'); d.setDate(d.getDate() + (Number(co.quotationValidDays) || 30)); return d.toISOString().slice(0, 10); })()) : '';
       const qAmt = Number(rec.Amount) || 0;
       const qItemRows = docItemRows(rec, qAmt);
       const qItemRowsHtml = qItemRows.map((it, i) => {
@@ -1978,7 +2084,7 @@
       }).join('');
       const qItemCount = qItemRows.reduce((a, it) => a + (Number(it.qty) || 1), 0);
 
-      return `<div class="doc-page">
+      return `<div class="doc-page${tplClass}">
         <div class="doc-page-head"><div class="doc-title-bar">Quotation</div><div class="doc-orig-tag">Ref: ${escapeHtml(rec.QuotationNo)}</div></div>
         <div class="doc-outer">
         <!-- Header Row -->
@@ -2032,37 +2138,154 @@
             ${bankInline}
           </div>
           <div class="doc-footer-right">
-            <div class="sig-area"></div>
+            <div class="sig-area">${co.signature ? '<img class="doc-sign" src="' + co.signature + '" alt="" />' : ''}</div>
             <div class="for-co">For, ${escapeHtml(co.name)}</div>
           </div>
         </div>
       </div><!-- /doc-outer -->
-      <div class="doc-powered">Powered By KGS ERP Lite</div>
+      ${co.footerText ? '<div class="doc-powered">' + escapeHtml(co.footerText) + '</div>' : ''}
       </div>`;
     }
 
-    function renderPrintPreview(kind, rec, taxMode) {
+    function renderPrintPreview(kind, rec, taxMode, templateId) {
+      const co = coInfo();
       const title = kind === 'bill' ? '🧾 Invoice Preview — ' + rec.BillNo : '📝 Quotation Preview — ' + rec.QuotationNo;
+      const banks = co.banks || [], defBank = (co.bank && co.bank.id) || (banks[0] && banks[0].id) || '';
+      state.printCtx = { kind: kind, rec: rec, taxMode: taxMode, opts: { templateId: templateId || (kind === 'bill' ? co.invoiceTemplate : co.quotationTemplate) || 'classic', bankId: defBank } };
+      const tplSel = templateChoices_(kind).map(t => `<option value="${escapeHtml(t.id)}" ${t.id === state.printCtx.opts.templateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('');
+      const bankSel = banks.map(b => `<option value="${escapeHtml(b.id)}" ${b.id === defBank ? 'selected' : ''}>${escapeHtml(b.label || b.name || 'Bank')}${b.account ? ' — ••' + escapeHtml(String(b.account).slice(-4)) : ''}</option>`).join('') + '<option value="none">— Don\'t show bank details —</option>';
       const html = `<div class="modal-overlay" id="modal-overlay" onclick="if(event.target.id==='modal-overlay') closeModal()">
-        <div class="modal modal-lg" style="background:#eef2ff;">
+        <div class="modal modal-xl preview-modal">
           <div class="modal-head" style="background:#fff; margin:-22px -22px 14px; padding:16px 22px; border-radius:18px 18px 0 0;">
             <h3>${escapeHtml(title)}</h3><button class="modal-close" onclick="closeModal()">&times;</button></div>
-          <div id="doc-preview-body" style="border-radius:12px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.15);">${buildDocument(kind, rec, taxMode)}</div>
+          <div class="print-opts"><label>Template<select id="po-tpl" onchange="onPrintOpt()">${tplSel}</select></label>
+            <label>Bank account<select id="po-bank" onchange="onPrintOpt()">${bankSel}</select></label>
+            <button class="btn ghost small" onclick="closeModal(); switchTab('profile')" title="Edit company details, logo, banks, templates">⚙️ Edit profile</button></div>
+          <div class="paper-stage"><div id="doc-preview-body" class="paper-sheet"></div></div>
           <div class="modal-actions" style="border-top:none; background:#fff; margin:14px -22px -22px; padding:14px 22px; border-radius:0 0 18px 18px;">
             <button class="btn ghost" onclick="closeModal()">Close</button>
-            <button class="btn" onclick="printCurrentDoc()">🖨️ Print / Save as PDF</button>
+            <button class="btn ghost" onclick="docPdfAction('view')">👁 View</button>
+            <button class="btn secondary" onclick="docPdfAction('download')">⬇ Download PDF</button>
+            <button class="btn" onclick="printCurrentDoc()">🖨️ Print</button>
           </div></div></div>`;
       document.getElementById('modal-root').innerHTML = html; document.addEventListener('keydown', onModalEsc);
+      drawPrintPreview(); fitPreview();
     }
-    function printCurrentDoc() {
+    // Generic full-page preview (used by the ledger) — same look as invoice / quotation preview
+    function showDocModal(title, innerHtml) {
+      state.printCtx = null;
+      const html = `<div class="modal-overlay" id="modal-overlay" onclick="if(event.target.id==='modal-overlay') closeModal()">
+        <div class="modal modal-xl preview-modal">
+          <div class="modal-head"><h3>${escapeHtml(title)}</h3><button class="modal-close" onclick="closeModal()">&times;</button></div>
+          <div class="paper-stage"><div id="doc-preview-body" class="paper-sheet">${innerHtml}</div></div>
+          <div class="modal-actions">
+            <button class="btn ghost" onclick="closeModal()">Close</button>
+            <button class="btn ghost" onclick="docPdfAction('view')">👁 View</button>
+            <button class="btn secondary" onclick="docPdfAction('download')">⬇ Download PDF</button>
+            <button class="btn" onclick="printCurrentDoc()">🖨️ Print</button>
+          </div></div></div>`;
+      document.getElementById('modal-root').innerHTML = html; document.addEventListener('keydown', onModalEsc);
+      fitPreview();
+    }
+    // Scale the A4 sheet down on narrow screens so the whole page is visible as a preview
+    function fitPreview() {
+      const stage = document.querySelector('.paper-stage'), sheet = document.getElementById('doc-preview-body');
+      if (!stage || !sheet) return;
+      const avail = stage.clientWidth - 24, W = 794;
+      sheet.style.zoom = avail < W ? Math.max(0.35, avail / W).toFixed(3) : 1;
+    }
+    window.addEventListener('resize', fitPreview);
+    // ---- shared: the document exactly as shown in the preview, as a standalone HTML page ----
+    function docSource_(forPdf) {
+      const c = state.printCtx;
+      const title = c ? (c.kind === 'bill' ? 'Invoice ' + (c.rec.BillNo || '') : 'Quotation ' + (c.rec.QuotationNo || ''))
+                      : (state.ledgerDoc ? 'Ledger - ' + state.ledgerDoc.name : 'Document');
+      const fr = document.getElementById('doc-frame');            // uploaded custom template lives in its own iframe
+      if (fr) return { title: title, html: fr.srcdoc || '', custom: true };
       const docEl = document.getElementById('doc-preview-body');
-      if (!docEl) { toast('Nothing to print.', 'error'); return; }
-      const root = document.getElementById('print-root');
-      root.innerHTML = docEl.innerHTML;
-      document.body.classList.add('print-mode');
-      const cleanup = () => { document.body.classList.remove('print-mode'); root.innerHTML = ''; window.onafterprint = null; };
-      window.onafterprint = cleanup;
-      setTimeout(() => { window.print(); setTimeout(cleanup, 2000); }, 80);
+      if (!docEl) return null;
+      const css = Array.from(document.querySelectorAll('style')).map(x => x.textContent).join('\n');
+      // Image capture ignores @media print, so for the PDF apply the same page margins by hand.
+      const pageRules = forPdf
+        ? 'body{padding:8mm !important;box-sizing:border-box;width:210mm} .doc-page{padding:6mm 5mm !important} .ledger-doc{padding:0 !important;font-size:11px !important}'
+        : 'body{padding:0 !important}';
+      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + escapeHtml(title) + '</title>'
+        + '<style>' + css + '</style>'
+        + '<style>html,body{background:#fff !important;margin:0 !important;display:block !important;height:auto !important;overflow:visible !important}'
+        + '.doc-page,.ledger-doc{zoom:1 !important;min-width:0 !important;box-shadow:none !important}' + pageRules + '</style>'
+        + '</head><body>' + docEl.innerHTML + '</body></html>';
+      return { title: title, html: html, custom: false };
+    }
+
+    // Prints through a dedicated off-screen iframe that carries its own copy of the page CSS.
+    // (The old approach cleared the content 2s after window.print(), which left phones/tablets
+    //  with a blank page because they return from print() immediately.)
+    function printCurrentDoc() {
+      const frame = document.getElementById('doc-frame');
+      if (frame) { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { toast('Could not open the print dialog: ' + e.message, 'error'); } return; }
+      const src = docSource_(false);
+      if (!src) { toast('Nothing to print.', 'error'); return; }
+      const old = document.getElementById('print-frame'); if (old) old.remove();
+      const f = document.createElement('iframe');
+      f.id = 'print-frame';
+      f.setAttribute('aria-hidden', 'true');
+      f.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;';
+      f.onload = () => setTimeout(() => {
+        try { f.contentWindow.focus(); f.contentWindow.print(); }
+        catch (e) { toast('Could not open the print dialog: ' + e.message, 'error'); }
+      }, 400);
+      document.body.appendChild(f);
+      f.srcdoc = src.html;
+    }
+
+    // ---- PDF file: View (opens in a new tab) / Download ----
+    async function makeDocPdf_() {
+      if (!window.html2canvas || !(window.jspdf && window.jspdf.jsPDF)) throw new Error('PDF libraries did not load — check your internet connection, or use Print → Save as PDF.');
+      const src = docSource_(true);
+      if (!src || !src.html) throw new Error('Nothing to export.');
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-same-origin');
+      f.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;';
+      document.body.appendChild(f);
+      try {
+        await new Promise((res, rej) => { f.onload = res; f.onerror = rej; f.srcdoc = src.html; });
+        await new Promise(r => setTimeout(r, 300));
+        const d = f.contentDocument;
+        if (d.fonts && d.fonts.ready) { try { await d.fonts.ready; } catch (e) {} }
+        const canvas = await window.html2canvas(d.body, { scale: 2, backgroundColor: '#ffffff', useCORS: true, width: 794, windowWidth: 794 });
+        const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+        const pageH = Math.round(canvas.width * 297 / 210);            // one A4 page, in canvas pixels
+        const pages = Math.max(1, Math.ceil(canvas.height / pageH));
+        for (let i = 0; i < pages; i++) {
+          const sliceH = Math.min(pageH, canvas.height - i * pageH);
+          const sl = document.createElement('canvas'); sl.width = canvas.width; sl.height = sliceH;
+          const ctx = sl.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, sl.width, sl.height);
+          ctx.drawImage(canvas, 0, i * pageH, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+          if (i > 0) pdf.addPage();
+          pdf.addImage(sl.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 210, 297 * sliceH / pageH);
+        }
+        return { blob: pdf.output('blob'), name: src.title.replace(/[^A-Za-z0-9\-]+/g, '_').replace(/^_+|_+$/g, '') + '.pdf' };
+      } finally { f.remove(); }
+    }
+    async function docPdfAction(mode) {
+      let w = null;
+      if (mode === 'view') { try { w = window.open('', '_blank'); if (w) w.document.write('<p style="font-family:sans-serif;padding:20px">Preparing PDF…</p>'); } catch (e) { w = null; } }
+      showLoading(true);
+      try {
+        const r = await makeDocPdf_();
+        const url = URL.createObjectURL(r.blob);
+        if (mode === 'view' && w) { w.location.href = url; }
+        else {
+          const a = document.createElement('a'); a.href = url;
+          if (mode === 'view') a.target = '_blank'; else a.download = r.name;
+          document.body.appendChild(a); a.click(); a.remove();
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 180000);
+        if (mode !== 'view') toast('PDF downloaded ⬇️ ' + r.name, 'success');
+      } catch (e) {
+        if (w) { try { w.close(); } catch (x) {} }
+        toast((e && e.message) || 'Could not create the PDF.', 'error');
+      } finally { showLoading(false); }
     }
 
     // ============================================================
@@ -2961,11 +3184,14 @@
       const timeoutId = setTimeout(() => { if (!settled) { showLoading(false); setStatus('Still waiting on server after 20s. Deploy a NEW version and retry.', true); } }, 20000);
       google.script.run
         .withSuccessHandler(res => {
-          settled = true; clearTimeout(timeoutId); showLoading(false);
+          settled = true; clearTimeout(timeoutId);
+          if (firmId && state.activeFirmId && firmId !== state.activeFirmId) return; // answer for a company we already switched away from
+          showLoading(false);
           state.data = Object.assign(state.data, res);
           dashLastOk_ = Date.now();
           if (res.firms) state.firms = res.firms;
           if (res.activeFirmId) state.activeFirmId = res.activeFirmId;
+          window.__ACTIVE_FIRM_ID__ = state.activeFirmId;
           computeAllocations();
           renderFirmSelector(); renderDashboard(); renderCharts(); renderTabs(); renderTabContent();
           setStatus('Data loaded ' + (res._fromCache ? '⚡ (cached)' : '✅ (fresh)') + ' — ' + getFirmName());
@@ -2986,9 +3212,42 @@
       const f = state.firms.find(x => x.id === state.activeFirmId);
       return f ? f.name : '';
     }
+    function companyInitials_(name) {
+      const w = String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+      return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || 'ERP').slice(0, 3)).toUpperCase();
+    }
+    // Sidebar heading / tagline / logo / tags / browser title always follow the selected company.
+    function renderBranding() {
+      const f = (state.firms || []).find(x => x.id === state.activeFirmId) || {};
+      const dc = state.data.company && (!state.activeFirmId || state.data.company.id === state.activeFirmId) ? state.data.company : {};
+      const c = Object.assign({}, f, dc);
+      if (!c.name) return;
+      const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+      set('side-company-name', el => { el.textContent = c.name; });
+      set('side-company-tagline', el => { el.textContent = c.tagline || ''; el.style.display = c.tagline ? '' : 'none'; });
+      set('side-logo', el => {
+        if (!el.dataset.orig) el.dataset.orig = el.getAttribute('src') || '';
+        const src = c.logo || (c.builtinLogo ? el.dataset.orig : '');
+        if (src) { if (el.getAttribute('src') !== src) el.src = src; el.style.display = ''; } else el.style.display = 'none';
+      });
+      set('side-logo-fallback', el => { el.textContent = companyInitials_(c.name); el.style.display = (c.logo || c.builtinLogo) ? 'none' : 'flex'; });
+      set('side-tags', el => {
+        const t = c.tags || [];
+        el.innerHTML = t.map(x => `<span class="tag ${escapeHtml(String(x).toLowerCase())}"><span class="dot"></span>${escapeHtml(x)}</span>`).join('');
+        el.style.display = t.length ? '' : 'none';
+      });
+      document.title = c.name + ' — ERP Lite';
+    }
     function switchFirm(firmId) {
       if (firmId === state.activeFirmId) return;
       state.activeFirmId = firmId;
+      window.__ACTIVE_FIRM_ID__ = firmId;
+      // Drop the previous company's figures straight away so nothing stale is shown while the new data loads
+      state.data.company = null; state.data.dashboard = {};
+      ['workOrders','purchaseOrders','inventory','paymentsIn','expensesOut','cashBook','quotations','bills','purchaseBills',
+       'gstReturns','directorsBook','bankAccounts','bankBalances'].forEach(k => { state.data[k] = []; });
+      state.search = {}; state.dateFilters = {}; state.sort = {}; state.selectedRows = {}; state.profileDraft = null;
+      renderBranding(); computeAllocations(); renderFirmSelector(); renderDashboard(); renderCharts(); renderTabContent();
       toast('Switching to ' + getFirmName() + '...', 'success');
       // Tell server to switch firm, then reload data
       google.script.run.withSuccessHandler(function() { loadData(); })
@@ -2996,6 +3255,7 @@
         .setActiveFirm(firmId);
     }
     function renderFirmSelector() {
+      renderBranding();
       const el = document.getElementById('firm-selector');
       if (!el || !state.firms || state.firms.length < 2) return;
       let html = '';
@@ -3090,7 +3350,7 @@
         const slim = {};
         ['customers','suppliers','workOrders','purchaseOrders','inventory','paymentsIn','expensesOut',
          'cashBook','quotations','bills','purchaseBills','gstReturns','directorsBook','bankAccounts','bankBalances','dashboard',
-         'company','directors','directorsSummary','firms','activeFirmId','spreadsheetUrl','spreadsheetName','attachmentsFolder']
+         'company','templates','directors','directorsSummary','firms','activeFirmId','spreadsheetUrl','spreadsheetName','attachmentsFolder']
         .forEach(function(k) { if (state.data[k] !== undefined) slim[k] = state.data[k]; });
         slim.firms = state.firms; slim.activeFirmId = state.activeFirmId;
         slim._cachedAt = Date.now();
@@ -3107,6 +3367,7 @@
           state.data = Object.assign(state.data, cached);
           if (cached.firms) state.firms = cached.firms;
           if (cached.activeFirmId) state.activeFirmId = cached.activeFirmId;
+          window.__ACTIVE_FIRM_ID__ = state.activeFirmId;
           computeAllocations();
           renderFirmSelector(); renderDashboard(); renderCharts(); renderTabs(); renderTabContent();
           setStatus('Loaded from cache ⚡ — refreshing from server...');
@@ -3118,6 +3379,500 @@
         }
       } catch(e) {}
       return false;
+    }
+
+    // ============================================================
+    // COMPANY PROFILE — details, logo, banks, terms, templates.
+    // Everything saved here feeds bills & quotations automatically.
+    // ============================================================
+    const BUILTIN_TEMPLATES = [
+      { id: 'classic', label: 'Classic (boxed, black & white)' },
+      { id: 'modern',  label: 'Modern (coloured header)' },
+      { id: 'minimal', label: 'Minimal (light lines)' }
+    ];
+    function templateChoices_(kind) {
+      return BUILTIN_TEMPLATES.concat((state.data.templates || []).filter(t => t.kind === kind).map(t => ({ id: t.id, label: '⬆ ' + t.name + ' (your upload)' })));
+    }
+    function pickBank_(co, opts) {
+      if (opts && opts.bankId === 'none') return {};
+      const list = co.banks || [];
+      const b = opts && opts.bankId ? list.find(x => x.id === opts.bankId) : null;
+      return b || co.bank || {};
+    }
+
+    // ---------- draft handling ----------
+    function profileDraftInit_() {
+      const co = coInfo();
+      state.profileDraftFirm = state.activeFirmId;
+      state.profileDraft = {
+        name: co.name || '', tagline: co.tagline || '', gstin: co.gstin || '', pan: co.pan || '', stateName: co.stateName || '', stateCode: co.stateCode || '',
+        phone: co.phone || '', email: co.email || '', website: co.website || '', footerText: co.footerText == null ? '' : co.footerText,
+        addressText: (co.addressLines || []).join('\n'),
+        invoiceTermsText: (co.invoiceTerms || []).join('\n'), quotationTermsText: (co.quotationTerms || []).join('\n'),
+        quotationValidDays: co.quotationValidDays || 30,
+        logo: co.logo || '', signature: co.signature || '',
+        banks: JSON.parse(JSON.stringify(co.banks || [])),
+        invoiceTemplate: co.invoiceTemplate || 'classic', quotationTemplate: co.quotationTemplate || 'classic'
+      };
+    }
+    function pf(key, value) { state.profileDraft[key] = value; }
+    function pfBank(i, key, value) { state.profileDraft.banks[i][key] = value; }
+    function pfBankAdd() { state.profileDraft.banks.push({ id: 'bank' + Date.now(), label: '', holder: '', name: '', branch: '', account: '', ifsc: '', upi: '', isDefault: !state.profileDraft.banks.length }); renderTabContent(); }
+    function pfBankDefault(i) { state.profileDraft.banks.forEach((b, j) => { b.isDefault = j === i; }); renderTabContent(); }
+    function pfBankRemove(i) {
+      const d = state.profileDraft; const was = d.banks[i].isDefault;
+      d.banks.splice(i, 1); if (was && d.banks.length) d.banks[0].isDefault = true; renderTabContent();
+    }
+    // Shrinks the picked image so it stays small in the database, keeps transparency (PNG)
+    function pfImage(which, input) {
+      const f = input.files && input.files[0]; if (!f) return;
+      if (!/^image\//.test(f.type)) { toast('Please choose an image file (PNG / JPG).', 'error'); input.value = ''; return; }
+      const maxW = which === 'logo' ? 500 : 420, maxH = which === 'logo' ? 500 : 220;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, maxW / img.width, maxH / img.height);
+          const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          let out = c.toDataURL('image/png');
+          if (out.length > 900000) { // big photo-like image: JPEG on white is much smaller
+            const c2 = document.createElement('canvas'); c2.width = c.width; c2.height = c.height; const x = c2.getContext('2d');
+            x.fillStyle = '#fff'; x.fillRect(0, 0, c2.width, c2.height); x.drawImage(c, 0, 0); out = c2.toDataURL('image/jpeg', 0.85);
+          }
+          state.profileDraft[which] = out; renderTabContent(); toast((which === 'logo' ? 'Logo' : 'Signature') + ' ready — press Save Profile ✅', 'success');
+        };
+        img.onerror = () => toast('Could not read that image.', 'error');
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(f); input.value = '';
+    }
+    function pfImageClear(which) { state.profileDraft[which] = ''; renderTabContent(); }
+
+    function applyCompany_(co) {
+      state.data.company = co;
+      const f = (state.firms || []).find(x => x.id === state.activeFirmId);
+      if (f) { f.name = co.name; f.tagline = co.tagline; f.hasLogo = co.hasLogo; f.builtinLogo = co.builtinLogo; }
+      state.profileDraft = null;
+      renderBranding(); renderFirmSelector(); saveToCache_(); renderTabContent();
+    }
+    function saveProfile() {
+      const d = state.profileDraft; if (!d) return;
+      if (!String(d.name).trim()) { toast('Company name is required.', 'error'); return; }
+      const payload = {
+        name: d.name, tagline: d.tagline, gstin: d.gstin, pan: d.pan, stateName: d.stateName, stateCode: d.stateCode, phone: d.phone, email: d.email,
+        website: d.website, footerText: d.footerText, addressLines: d.addressText, invoiceTerms: d.invoiceTermsText, quotationTerms: d.quotationTermsText,
+        quotationValidDays: d.quotationValidDays, logo: d.logo, signature: d.signature, banks: d.banks,
+        invoiceTemplate: d.invoiceTemplate, quotationTemplate: d.quotationTemplate
+      };
+      showLoading(true);
+      google.script.run
+        .withSuccessHandler(co => { showLoading(false); applyCompany_(co); toast('Company profile saved ✅ — it will be used on all new prints', 'success'); setStatus('Profile saved ✅'); })
+        .withFailureHandler(err => { showLoading(false); toast((err && err.message) || 'Could not save profile.', 'error'); })
+        .saveProfile(payload);
+    }
+
+    // ---------- custom template engine ({{placeholders}}) ----------
+    const TEMPLATE_VARS = [
+      ['company.name / tagline / gstin / pan / phone / email / website / state / state_code', 'Your company details from this page'],
+      ['company.address', 'Address on one line'], ['{{{company.address_html}}}', 'Address with line breaks (use 3 braces)'],
+      ['company.logo / company.signature', 'Use as <img src="{{company.logo}}">'], ['company.footer', 'Footer text'],
+      ['bank.label / holder / name / branch / account / ifsc / upi', 'The bank account chosen while printing'],
+      ['doc.title', '"Tax Invoice" or "Quotation"'], ['doc.number', 'Invoice / quotation number'], ['doc.date', 'Date (dd/mm/yyyy)'], ['doc.valid_till', 'Quotation validity date'],
+      ['doc.notes', 'Notes / delivery terms'], ['{{{doc.notes_html}}}', 'Notes with line breaks'],
+      ['customer.name / address / phone / gstin / email', 'Customer details'], ['place_of_supply', 'e.g. 23-Madhya Pradesh'],
+      ['subtotal, gst_percent, gst_amount, cgst_rate, cgst_amount, sgst_amount, igst_amount, round_off, total, total_qty', 'Amounts (no ₹ sign — add it yourself)'],
+      ['amount_in_words', 'Total in words'], ['{{{terms_html}}}', 'Terms as a numbered list'],
+      ['{{#items}} … {{/items}}', 'Repeats once per line item. Inside use: sn, description, {{{description_html}}}, hsn, qty, unit, rate, amount'],
+      ['{{#if name}} … {{/if}}', 'Shows the block only if that value is filled. Flags: is_bill, is_quotation, is_igst, is_cgst_sgst, has_round_off']
+    ];
+    function starterTemplate() {
+      return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>{{doc.title}} {{doc.number}}</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: #111; margin: 0; padding: 14px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1a56db; padding-bottom: 10px; }
+  .co { display: flex; gap: 12px; align-items: flex-start; }
+  .co img { max-height: 70px; max-width: 120px; object-fit: contain; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #555; font-size: 11px; line-height: 1.5; }
+  .title { text-align: right; }
+  .title h2 { margin: 0 0 6px; color: #1a56db; font-size: 22px; text-transform: uppercase; letter-spacing: 1px; }
+  .meta { display: flex; justify-content: space-between; margin: 14px 0; gap: 20px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { background: #1a56db; color: #fff; padding: 7px; font-size: 11px; text-align: left; }
+  td { padding: 7px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  .r { text-align: right; } .c { text-align: center; }
+  .totals { width: 45%; margin-left: auto; margin-top: 10px; }
+  .totals td { border: 0; padding: 4px 7px; }
+  .grand td { font-weight: bold; font-size: 14px; border-top: 2px solid #111; }
+  .words { margin-top: 10px; font-style: italic; }
+  .foot { display: flex; justify-content: space-between; margin-top: 24px; gap: 20px; }
+  .sign { text-align: center; min-width: 180px; } .sign img { max-height: 60px; max-width: 170px; }
+  ol { padding-left: 16px; margin: 4px 0; } .small { font-size: 10.5px; color: #444; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="co">
+      {{#if company.logo}}<img src="{{company.logo}}">{{/if}}
+      <div>
+        <h1>{{company.name}}</h1>
+        <div class="muted">{{{company.address_html}}}<br>
+          {{#if company.gstin}}GSTIN: {{company.gstin}}<br>{{/if}}
+          {{#if company.pan}}PAN: {{company.pan}}<br>{{/if}}
+          {{#if company.phone}}Phone: {{company.phone}}<br>{{/if}}
+          {{#if company.email}}Email: {{company.email}}{{/if}}
+        </div>
+      </div>
+    </div>
+    <div class="title">
+      <h2>{{doc.title}}</h2>
+      <div><b>No:</b> {{doc.number}}</div>
+      <div><b>Date:</b> {{doc.date}}</div>
+      {{#if is_quotation}}<div><b>Valid till:</b> {{doc.valid_till}}</div>{{/if}}
+    </div>
+  </div>
+
+  <div class="meta">
+    <div>
+      <b>{{#if is_bill}}Bill To{{/if}}{{#if is_quotation}}Quotation For{{/if}}:</b><br>
+      <b>{{customer.name}}</b><br>
+      <span class="muted">{{customer.address}}</span><br>
+      {{#if customer.gstin}}<span class="muted">GSTIN: {{customer.gstin}}</span>{{/if}}
+    </div>
+    {{#if place_of_supply}}<div class="muted">Place of supply:<br><b>{{place_of_supply}}</b></div>{{/if}}
+  </div>
+
+  <table>
+    <thead><tr><th>#</th><th>Description</th>{{#if is_bill}}<th>HSN/SAC</th>{{/if}}<th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead>
+    <tbody>
+      {{#items}}<tr><td>{{sn}}</td><td>{{{description_html}}}</td>{{#if is_bill}}<td>{{hsn}}</td>{{/if}}<td class="c">{{qty}} {{unit}}</td><td class="r">{{rate}}</td><td class="r">{{amount}}</td></tr>{{/items}}
+    </tbody>
+  </table>
+
+  <table class="totals">
+    <tr><td>Sub Total</td><td class="r">₹ {{subtotal}}</td></tr>
+    {{#if is_igst}}<tr><td>IGST ({{gst_percent}}%)</td><td class="r">₹ {{igst_amount}}</td></tr>{{/if}}
+    {{#if is_cgst_sgst}}<tr><td>CGST ({{cgst_rate}}%)</td><td class="r">₹ {{cgst_amount}}</td></tr><tr><td>SGST ({{cgst_rate}}%)</td><td class="r">₹ {{sgst_amount}}</td></tr>{{/if}}
+    {{#if has_round_off}}<tr><td>Round Off</td><td class="r">{{round_off}}</td></tr>{{/if}}
+    {{#if is_quotation}}<tr><td>GST</td><td class="r">Extra as applicable</td></tr>{{/if}}
+    <tr class="grand"><td>Total</td><td class="r">₹ {{total}}</td></tr>
+  </table>
+  <div class="words">Amount in words: {{amount_in_words}}</div>
+  {{#if doc.notes}}<p class="small"><b>Notes:</b><br>{{{doc.notes_html}}}</p>{{/if}}
+
+  <div class="foot">
+    <div class="small">
+      <b>Terms &amp; Conditions</b>
+      {{{terms_html}}}
+      {{#if bank.account}}
+        <p><b>Bank details</b><br>
+        {{bank.name}}{{#if bank.branch}}, {{bank.branch}}{{/if}}<br>
+        {{#if bank.holder}}A/c holder: {{bank.holder}}<br>{{/if}}
+        A/c No: {{bank.account}} &nbsp; IFSC: {{bank.ifsc}}
+        {{#if bank.upi}}<br>UPI: {{bank.upi}}{{/if}}</p>
+      {{/if}}
+    </div>
+    <div class="sign">
+      {{#if company.signature}}<img src="{{company.signature}}"><br>{{/if}}
+      <br><b>For, {{company.name}}</b><br><span class="small">Authorised Signatory</span>
+    </div>
+  </div>
+  <p class="small" style="text-align:center;">{{company.footer}}</p>
+</body>
+</html>`;
+    }
+    function tplFill_(html, ctx) {
+      html = html.replace(/\{\{#if ([\w.]+)\}\}((?:(?!\{\{#if)[\s\S])*?)\{\{\/if\}\}/g, (m, k, inner) => {
+        const v = ctx[k]; return (v !== undefined && v !== null && v !== '' && v !== false) ? inner : '';
+      });
+      html = html.replace(/\{\{\{\s*([\w.]+)\s*\}\}\}/g, (m, k) => ctx[k] == null ? '' : String(ctx[k]));
+      return html.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => ctx[k] == null ? '' : escapeHtml(String(ctx[k])));
+    }
+    function tplRender_(html, ctx, items) {
+      let prev;
+      do { prev = html; html = html.replace(/\{\{#if ([\w.]+)\}\}((?:(?!\{\{#if)[\s\S])*?)\{\{\/if\}\}/g, (m, k, inner) => { const v = ctx[k]; return (v !== undefined && v !== null && v !== '' && v !== false) ? inner : ''; }); } while (html !== prev);
+      html = html.replace(/\{\{#items\}\}([\s\S]*?)\{\{\/items\}\}/g, (m, inner) => items.map(it => tplFill_(inner, Object.assign({}, ctx, it))).join(''));
+      return tplFill_(html, ctx);
+    }
+    function docContext_(kind, rec, taxMode, co, bank) {
+      const customer = customerById(rec.CustomerId) || {};
+      const isBill = kind === 'bill', isIGST = isBill && taxMode === 'igst';
+      const base = isBill ? (Number(rec.BaseAmount) || 0) : (Number(rec.Amount) || 0);
+      const total = isBill ? (Number(rec.TotalAmount) || 0) : base;
+      const roundOff = isBill ? (Number(rec.RoundOff) || 0) : 0;
+      const gstP = isBill ? (Number(rec.GSTPercent) || 0) : 0;
+      const gstAmt = isBill ? total - base - roundOff : 0;
+      const nl2br = s => escapeHtml(s || '').replace(/\n/g, '<br>');
+      const items = docItemRows(rec, base).map((it, i) => {
+        const qty = it.qty != null && it.qty !== '' ? it.qty : 1, rate = Number(it.rate) || 0;
+        return { sn: i + 1, description: it.description || '', description_html: nl2br(it.description), hsn: it.hsn || '', qty: String(qty), unit: it.unit || 'Nos', rate: money(rate), amount: money((Number(qty) || 0) * rate) };
+      });
+      const validDays = Number(co.quotationValidDays) || 30;
+      const validTill = rec.Date ? fmtDate((() => { const d = new Date(dateSortKey(rec.Date) + 'T00:00:00'); d.setDate(d.getDate() + validDays); return d.toISOString().slice(0, 10); })()) : '';
+      const terms = isBill ? (co.invoiceTerms || []) : (co.quotationTerms || []);
+      const ctx = {
+        'company.name': co.name, 'company.tagline': co.tagline, 'company.address': (co.addressLines || []).join(', '),
+        'company.address_html': (co.addressLines || []).map(escapeHtml).join('<br>'),
+        'company.gstin': co.gstin, 'company.pan': co.pan, 'company.phone': co.phone, 'company.email': co.email, 'company.website': co.website,
+        'company.state': co.stateName, 'company.state_code': co.stateCode, 'company.logo': co.logo, 'company.signature': co.signature, 'company.footer': co.footerText,
+        'bank.label': bank.label, 'bank.holder': bank.holder, 'bank.name': bank.name, 'bank.branch': bank.branch, 'bank.account': bank.account, 'bank.ifsc': bank.ifsc, 'bank.upi': bank.upi,
+        'doc.title': isBill ? 'Tax Invoice' : 'Quotation', 'doc.number': isBill ? rec.BillNo : rec.QuotationNo, 'doc.date': fmtDate(rec.Date), 'doc.valid_till': isBill ? '' : validTill,
+        'doc.notes': rec.Notes || '', 'doc.notes_html': nl2br(rec.Notes),
+        'customer.name': customer.Name || rec.CustomerId || '', 'customer.address': customer.Address || '', 'customer.phone': customer.Phone || '',
+        'customer.gstin': customer.GSTNumber || '', 'customer.email': customer.Email || '',
+        place_of_supply: isBill && co.stateCode ? co.stateCode + '-' + co.stateName : '',
+        subtotal: money(base), gst_percent: String(gstP), gst_amount: money(gstAmt), cgst_rate: String(gstP / 2), cgst_amount: money(gstAmt / 2), sgst_amount: money(gstAmt / 2),
+        igst_amount: money(gstAmt), round_off: (roundOff < 0 ? '− ' : '+ ') + money(Math.abs(roundOff)), total: money(total), amount_in_words: numberToWords(total),
+        total_qty: String(items.reduce((a, it) => a + (Number(it.qty) || 0), 0)),
+        terms_html: terms.length ? '<ol>' + terms.map(t => '<li>' + escapeHtml(t) + '</li>').join('') + '</ol>' : '',
+        is_bill: isBill, is_quotation: !isBill, is_igst: isIGST, is_cgst_sgst: isBill && !isIGST, has_round_off: !!roundOff
+      };
+      return { ctx: ctx, items: items };
+    }
+    function buildCustomDocument(tpl, kind, rec, taxMode, opts) {
+      const co = coInfo(), bank = pickBank_(co, opts);
+      const d = docContext_(kind, rec, taxMode, co, bank);
+      let html = tplRender_(tpl.html, d.ctx, d.items);
+      if (!/<html[\s>]/i.test(html)) html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:8mm}body{margin:0;padding:10px;font-family:Arial,sans-serif;}</style></head><body>' + html + '</body></html>';
+      return html;
+    }
+
+    // ---------- print preview with template + bank choice ----------
+    function onPrintOpt() {
+      const c = state.printCtx; if (!c) return;
+      c.opts.templateId = (document.getElementById('po-tpl') || {}).value || 'classic';
+      c.opts.bankId = (document.getElementById('po-bank') || {}).value || '';
+      drawPrintPreview();
+    }
+    function drawPrintPreview() {
+      const c = state.printCtx, el = document.getElementById('doc-preview-body'); if (!c || !el) return;
+      const custom = (state.data.templates || []).find(t => t.id === c.opts.templateId && t.kind === c.kind);
+      if (custom) {
+        el.innerHTML = '<iframe id="doc-frame" sandbox="allow-same-origin allow-modals" style="width:100%;border:0;background:#fff;min-height:700px;display:block;"></iframe>';
+        const fr = document.getElementById('doc-frame');
+        fr.onload = () => { try { fr.style.height = Math.max(700, fr.contentDocument.documentElement.scrollHeight + 10) + 'px'; } catch (e) {} };
+        try { fr.srcdoc = buildCustomDocument(custom, c.kind, c.rec, c.taxMode, c.opts); }
+        catch (e) { el.innerHTML = '<div class="empty-hint">Template error: ' + escapeHtml(e.message) + '</div>'; }
+      } else {
+        if (!BUILTIN_TEMPLATES.some(t => t.id === c.opts.templateId)) c.opts.templateId = 'classic';
+        el.innerHTML = buildDocument(c.kind, c.rec, c.taxMode, c.opts);
+      }
+      fitPreview();
+    }
+    function previewTemplate(id) {
+      const t = (state.data.templates || []).find(x => x.id === id); if (!t) return;
+      const list = t.kind === 'bill' ? state.data.bills : state.data.quotations;
+      const rec = sortNewestFirst(list || [], 'Date', t.kind === 'bill' ? 'BillId' : 'QuotationId')[0];
+      if (!rec) { toast('Create at least one ' + (t.kind === 'bill' ? 'sales invoice' : 'quotation') + ' first — the preview uses your latest one.', 'error'); return; }
+      renderPrintPreview(t.kind, rec, 'cgst_sgst', id);
+    }
+
+    // ---------- template upload / download ----------
+    function downloadTextFile_(filename, text, mime) {
+      const url = URL.createObjectURL(new Blob([text], { type: mime || 'text/html' }));
+      const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+    }
+    function downloadStarterTemplate() { downloadTextFile_('bill-quotation-starter-template.html', starterTemplate()); toast('Starter template downloaded — edit it in any text editor / ask an AI to restyle it, then upload.', 'success'); }
+    function downloadTemplateFile(id) { const t = (state.data.templates || []).find(x => x.id === id); if (t) downloadTextFile_(t.name.replace(/[^\w-]+/g, '_') + '.html', t.html); }
+    function onTemplateFile(input) {
+      const f = input.files && input.files[0]; if (!f) return;
+      const kind = (document.getElementById('tpl-kind') || {}).value || 'bill';
+      const name = ((document.getElementById('tpl-name') || {}).value || '').trim() || f.name.replace(/\.[^.]+$/, '');
+      if (f.size > 600 * 1024) { toast('File is over 600 KB — use smaller images inside it.', 'error'); input.value = ''; return; }
+      const r = new FileReader();
+      r.onload = e => {
+        showLoading(true);
+        google.script.run
+          .withSuccessHandler(list => { showLoading(false); state.data.templates = list; saveToCache_(); toast('Template “' + name + '” uploaded ✅ — pick it as default below or while printing', 'success'); renderTabContent(); })
+          .withFailureHandler(err => { showLoading(false); toast((err && err.message) || 'Upload failed.', 'error'); })
+          .saveTemplate({ kind: kind, name: name, html: e.target.result });
+      };
+      r.readAsText(f); input.value = '';
+    }
+    function deleteTemplateUi(id) {
+      const t = (state.data.templates || []).find(x => x.id === id); if (!t) return;
+      openConfirmModal('Delete template “' + t.name + '”? Bills using it as default will fall back to Classic.', () => {
+        showLoading(true);
+        google.script.run
+          .withSuccessHandler(list => { showLoading(false); state.data.templates = list; saveToCache_(); toast('Template deleted', 'success'); renderTabContent(); })
+          .withFailureHandler(err => { showLoading(false); toast((err && err.message) || 'Delete failed.', 'error'); })
+          .deleteTemplate(id);
+      });
+    }
+
+    // ---------- the page ----------
+    function renderProfileTab() {
+      if (!state.profileDraft || state.profileDraftFirm !== state.activeFirmId) profileDraftInit_();
+      const d = state.profileDraft;
+      const inp = (label, key, opts) => { opts = opts || {};
+        return `<div class="field ${opts.cls || ''}"><label>${label}</label><input type="${opts.type || 'text'}" value="${escapeHtml(d[key])}" ${opts.ph ? `placeholder="${escapeHtml(opts.ph)}"` : ''} ${opts.max ? `maxlength="${opts.max}"` : ''} oninput="pf('${key}', this.value)" />${opts.hint ? `<span class="hint">${opts.hint}</span>` : ''}</div>`; };
+      const area = (label, key, hint, rows) => `<div class="field full"><label>${label}</label><textarea rows="${rows || 4}" oninput="pf('${key}', this.value)">${escapeHtml(d[key])}</textarea>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+      const imgSlot = (which, title, help) => `<div class="img-slot"><div class="img-prev">${d[which] ? `<img src="${d[which]}" alt="${title}" />` : `<span>No ${title.toLowerCase()}</span>`}</div>
+        <div><b>${title}</b><p class="hint" style="margin:2px 0 8px;">${help}</p>
+        <label class="btn small secondary" style="cursor:pointer;">⬆ Upload<input type="file" accept="image/*" style="display:none;" onchange="pfImage('${which}', this)" /></label>
+        ${d[which] ? `<button class="btn small danger" onclick="pfImageClear('${which}')">Remove</button>` : ''}</div></div>`;
+      const bankCards = d.banks.map((b, i) => `<div class="bank-card">
+          <div class="bank-head"><b>🏦 ${escapeHtml(b.label || b.name || 'Bank account ' + (i + 1))}</b>
+            <label class="radio-line"><input type="radio" name="bank-default" ${b.isDefault ? 'checked' : ''} onchange="pfBankDefault(${i})" /> Default on bills</label>
+            <button class="btn small danger" onclick="pfBankRemove(${i})">Remove</button></div>
+          <div class="form-grid">
+            <div class="field"><label>Nickname</label><input value="${escapeHtml(b.label)}" placeholder="e.g. SBI Current" oninput="pfBank(${i},'label',this.value)" /></div>
+            <div class="field"><label>Account holder name</label><input value="${escapeHtml(b.holder)}" oninput="pfBank(${i},'holder',this.value)" /></div>
+            <div class="field"><label>Bank name</label><input value="${escapeHtml(b.name)}" oninput="pfBank(${i},'name',this.value)" /></div>
+            <div class="field"><label>Branch</label><input value="${escapeHtml(b.branch)}" oninput="pfBank(${i},'branch',this.value)" /></div>
+            <div class="field"><label>Account number</label><input inputmode="numeric" value="${escapeHtml(b.account)}" oninput="pfBank(${i},'account',this.value)" /></div>
+            <div class="field"><label>IFSC</label><input value="${escapeHtml(b.ifsc)}" style="text-transform:uppercase;" oninput="pfBank(${i},'ifsc',this.value)" /></div>
+            <div class="field"><label>UPI ID (optional)</label><input value="${escapeHtml(b.upi)}" oninput="pfBank(${i},'upi',this.value)" /></div>
+          </div></div>`).join('');
+      const tplOpt = (kind, key) => `<select onchange="pf('${key}', this.value)">${templateChoices_(kind).map(t => `<option value="${escapeHtml(t.id)}" ${d[key] === t.id ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}</select>`;
+      const myTpls = (state.data.templates || []).map(t => [escapeHtml(t.name), t.kind === 'bill' ? 'Invoice' : 'Quotation',
+        `<div class="row-actions"><button class="btn ghost small" onclick="previewTemplate('${t.id}')">👁 Preview</button><button class="btn ghost small" onclick="downloadTemplateFile('${t.id}')">⬇ Download</button><button class="btn danger small" onclick="deleteTemplateUi('${t.id}')">Delete</button></div>`]);
+      const varRows = TEMPLATE_VARS.map(([a, b]) => `<tr><td><code>${escapeHtml(a.indexOf('{{') === 0 ? a : '{{' + a.split(' / ').join('}} {{') + '}}')}</code></td><td>${escapeHtml(b)}</td></tr>`).join('');
+
+      document.getElementById('tab-content').innerHTML = `
+        <div class="panel"><div class="panel-head"><h3>🏢 Company Profile — ${escapeHtml(getFirmName())}</h3>
+          <button class="btn" onclick="saveProfile()">💾 Save Profile</button></div>
+          <p class="status" style="margin:0;">Everything here is used automatically on bills &amp; quotations, and you can change it any time. Each company has its own profile. Press <b>Save Profile</b> after editing.</p></div>
+
+        <div class="panel"><h3>Business details</h3><div class="form-grid">
+          ${inp('Company name *', 'name', { cls: 'two' })}${inp('Tagline', 'tagline', { ph: 'e.g. Electrical • Mechanical • Civil Contracts' })}
+          ${inp('GSTIN', 'gstin', { max: 15 })}${inp('PAN', 'pan', { max: 10 })}
+          ${inp('State (for place of supply)', 'stateName', { ph: 'Madhya Pradesh' })}${inp('State code', 'stateCode', { ph: '23', max: 2 })}
+          ${inp('Phone', 'phone')}${inp('Email', 'email', { type: 'email' })}${inp('Website', 'website', { ph: 'www.example.com' })}
+          ${area('Address (one line per row — max 6)', 'addressText', 'Printed under the company name.', 3)}
+        </div></div>
+
+        <div class="panel"><h3>Logo &amp; signature</h3>
+          <div class="img-row">${imgSlot('logo', 'Company logo', 'PNG with transparent background looks best. Shown on the sidebar and on every bill / quotation.')}
+          ${imgSlot('signature', 'Signature / stamp', 'Optional — printed above “For, company” on bills &amp; quotations.')}</div></div>
+
+        <div class="panel"><div class="panel-head"><h3>Bank accounts</h3><button class="btn small" onclick="pfBankAdd()">➕ Add bank account</button></div>
+          <p class="status" style="margin:-4px 0 10px;">Add as many as you like. The <b>default</b> one is printed automatically; you can pick another one while printing a bill or quotation.</p>
+          ${bankCards || '<div class="empty-hint">No bank accounts yet — click “Add bank account”.</div>'}</div>
+
+        <div class="panel"><h3>Terms &amp; options</h3><div class="form-grid">
+          ${area('Invoice terms / declaration (one point per line)', 'invoiceTermsText', 'Printed as a numbered list on every Tax Invoice.', 5)}
+          ${area('Quotation terms &amp; conditions (one point per line)', 'quotationTermsText', 'Printed as a numbered list on every Quotation.', 5)}
+          ${inp('Quotation valid for (days)', 'quotationValidDays', { type: 'number', hint: 'Used for the “Valid Till” date.' })}
+          ${inp('Footer text on bills / quotations', 'footerText', { cls: 'two', hint: 'Leave empty for no footer.' })}
+        </div></div>
+
+        <div class="panel"><h3>🎨 Bill &amp; quotation templates</h3>
+          <div class="form-grid">
+            <div class="field"><label>Default invoice template</label>${tplOpt('bill', 'invoiceTemplate')}</div>
+            <div class="field"><label>Default quotation template</label>${tplOpt('quotation', 'quotationTemplate')}</div>
+          </div>
+          <p class="status" style="margin:0 0 12px;">You can also change the template (and bank account) on the print preview screen each time.</p>
+
+          <h4 style="margin:14px 0 6px;">Your uploaded templates (${myTpls.length})</h4>
+          ${simpleTable(['Name', 'For', 'Actions'], myTpls, true)}
+
+          <h4 style="margin:18px 0 6px;">Upload a new template</h4>
+          <div class="form-grid">
+            <div class="field"><label>This template is for</label><select id="tpl-kind"><option value="bill">Sales invoice / bill</option><option value="quotation">Quotation</option></select></div>
+            <div class="field"><label>Template name</label><input id="tpl-name" placeholder="e.g. Blue letterhead" /></div>
+            <div class="field"><label>HTML file</label><input type="file" accept=".html,.htm,text/html" onchange="onTemplateFile(this)" /></div>
+          </div>
+          <p class="hint" style="margin:0 0 8px;">Uploading a file with the same name and type replaces the old one.</p>
+
+          <details class="how"><summary>📘 How do I make my own template?</summary>
+            <ol>
+              <li>Press <b>Download starter template</b> below — it is a ready, working layout.</li>
+              <li>Open it in any text editor (Notepad works) — or paste it into an AI chat and ask “restyle this in green with my layout”. Change colours, fonts, positions freely.</li>
+              <li>Keep the <code>{{placeholders}}</code> where the company / customer / amount details should appear. Whatever you type outside them stays as fixed text.</li>
+              <li>Save as <code>.html</code>, choose it in <b>Upload a new template</b> above. Images inside the file must be embedded (data: URLs); your logo is already available as <code>{{company.logo}}</code>.</li>
+              <li>Open any invoice → 🖨️ → pick your template in the preview and press Print / Save as PDF.</li>
+            </ol>
+            <button class="btn small" onclick="downloadStarterTemplate()">⬇ Download starter template (.html)</button>
+            <p class="hint">Scripts inside templates are removed for safety — templates are layout only.</p>
+            <div class="table-wrap" style="max-height:320px;margin-top:10px;"><table><thead><tr><th>Placeholder</th><th>What it prints</th></tr></thead><tbody>${varRows}</tbody></table></div>
+          </details>
+        </div>
+
+        <div class="save-bar"><button class="btn" onclick="saveProfile()">💾 Save Profile</button></div>`;
+    }
+
+    // ============================================================
+    // CASH — completely separate from the main dashboard, bank and directors.
+    // ============================================================
+    // Running balance per entry (oldest → newest), computed over ALL cash entries.
+    function cashLedgerMap() {
+      const sorted = (state.data.cashBook || []).slice().sort((a, b) =>
+        dateSortKey(a.Date).localeCompare(dateSortKey(b.Date)) || idNumOf_(a.CashEntryId) - idNumOf_(b.CashEntryId));
+      const map = {}; let bal = 0;
+      sorted.forEach(r => {
+        const amt = Number(r.Amount) || 0, isIn = String(r.Type).toUpperCase() === 'IN';
+        bal = +(bal + (isIn ? amt : -amt)).toFixed(2);
+        map[r.CashEntryId] = { _In: isIn ? amt : 0, _Out: isIn ? 0 : amt, _Balance: bal };
+      });
+      return map;
+    }
+    function renderCashDashboard() {
+      const rows = (state.data.cashBook || []).map(r => ({
+        d: dateSortKey(r.Date), isIn: String(r.Type).toUpperCase() === 'IN', a: Number(r.Amount) || 0, c: String(r.Category || 'Uncategorised').trim() || 'Uncategorised', r: r }));
+      const sum = list => list.reduce((x, e) => x + e.a, 0);
+      const today = todayStr(), month = today.slice(0, 7);
+      const totIn = sum(rows.filter(e => e.isIn)), totOut = sum(rows.filter(e => !e.isIn));
+      const tdIn = sum(rows.filter(e => e.isIn && e.d === today)), tdOut = sum(rows.filter(e => !e.isIn && e.d === today));
+      const mIn = sum(rows.filter(e => e.isIn && e.d.slice(0, 7) === month)), mOut = sum(rows.filter(e => !e.isIn && e.d.slice(0, 7) === month));
+      const balance = totIn - totOut;
+      const cards = [
+        ['Cash in Hand', balance, signClass(balance), 'All cash in − all cash out', 'cashBook'],
+        ['Total Cash In', totIn, '', rows.filter(e => e.isIn).length + ' receipts', 'paymentsIn'],
+        ['Total Cash Out', totOut, '', rows.filter(e => !e.isIn).length + ' payments', 'expensesOut'],
+        ['Today — In / Out', null, '', '₹ ' + money(tdIn) + ' in · ₹ ' + money(tdOut) + ' out', 'chart'],
+        ['This Month — Net', mIn - mOut, signClass(mIn - mOut), '₹ ' + money(mIn) + ' in · ₹ ' + money(mOut) + ' out', 'chart']
+      ].map(([k, v, cls, sub, ico]) => `<div class="card kpi-card kpi-link" onclick="switchTab('cashBook')" title="Open Cash Ledger">
+          <div class="kpi-top"><span class="kpi-chip accent-green">${ICONS[ico] || ICONS.cashBook}</span><span class="kpi-title">${k}</span></div>
+          <div class="kpi-value ${cls}">${v === null ? '₹ ' + money(tdIn - tdOut) : '₹ ' + money(v)}</div>
+          <div class="kpi-sub">${sub}</div></div>`).join('');
+
+      // last 6 months, in vs out
+      const months = []; const dt = new Date(); dt.setDate(1);
+      for (let i = 5; i >= 0; i--) { const x = new Date(dt.getFullYear(), dt.getMonth() - i, 1); months.push(x.getFullYear() + '-' + pad2(x.getMonth() + 1)); }
+      const mData = months.map(m => ({ m: m, i: sum(rows.filter(e => e.isIn && e.d.slice(0, 7) === m)), o: sum(rows.filter(e => !e.isIn && e.d.slice(0, 7) === m)) }));
+      const mMax = Math.max.apply(null, mData.map(x => Math.max(x.i, x.o)).concat([1]));
+      const monthName = m => new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+      const monthBars = mData.map(x => `<div class="bar-row"><div class="bar-label"><span>${monthName(x.m)}</span><span>+₹ ${money(x.i)} · −₹ ${money(x.o)}</span></div>
+          <div class="bar-track" style="margin-bottom:3px;"><div class="bar-fill" style="width:${Math.round(x.i / mMax * 100)}%;background:linear-gradient(90deg,#047857,#10b981);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.round(x.o / mMax * 100)}%;background:linear-gradient(90deg,#b91c1c,#f87171);"></div></div></div>`).join('');
+
+      const topCats = isIn => {
+        const m = {}; rows.filter(e => e.isIn === isIn).forEach(e => { m[e.c] = (m[e.c] || 0) + e.a; });
+        const list = Object.keys(m).map(k => ({ k: k, v: m[k] })).sort((a, b) => b.v - a.v).slice(0, 5);
+        const mx = Math.max.apply(null, list.map(x => x.v).concat([1]));
+        return list.length ? list.map(x => `<div class="bar-row"><div class="bar-label"><span>${escapeHtml(x.k)}</span><span>₹ ${money(x.v)}</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.round(x.v / mx * 100)}%;background:${isIn ? 'linear-gradient(90deg,#047857,#10b981)' : 'linear-gradient(90deg,#b91c1c,#f87171)'};"></div></div></div>`).join('')
+          : '<div class="empty-hint">No entries yet.</div>';
+      };
+
+      const map = cashLedgerMap();
+      const recent = sortNewestFirst(state.data.cashBook || [], 'Date', 'CashEntryId').slice(0, 8).map(r => {
+        const m = map[r.CashEntryId] || {};
+        return [fmtDate(r.Date), escapeHtml(r.Category), m._In ? '<b style="color:#047857;">' + money(m._In) + '</b>' : '', m._Out ? '<b style="color:#dc2626;">' + money(m._Out) + '</b>' : '', money(m._Balance)];
+      });
+
+      document.getElementById('tab-content').innerHTML = `
+        <div class="panel cash-note"><b>💵 Cash Dashboard</b> — a separate book. Cash is <b>not</b> included in the main dashboard's earnings, expenses, bank or net position.</div>
+        <div class="toolbar" style="margin-bottom:14px;">
+          <button class="btn" onclick="openEntityModal('cashBook')">➕ Add Cash Entry</button>
+          <button class="btn secondary" onclick="switchTab('cashBook')">📒 Open Cash Ledger</button>
+        </div>
+        <div class="kpi-section"><div class="grid">${cards}</div></div>
+        <div class="charts-grid">
+          <div class="panel"><h3>Last 6 months <span style="font-weight:600;color:var(--muted);font-size:11px;">(green = in, red = out)</span></h3>${monthBars}</div>
+          <div class="panel"><h3>Top cash spending</h3>${topCats(false)}<h3 style="margin-top:16px;">Top cash received</h3>${topCats(true)}</div>
+        </div>
+        <div class="panel"><div class="panel-head"><h3>Latest cash entries</h3><div class="toolbar"><button class="btn ghost small" onclick="switchTab('cashBook')">View all →</button></div></div>
+          ${simpleTable(['Date', 'Particulars', 'Cash In', 'Cash Out', 'Balance'], recent)}</div>`;
     }
 
     // ============================================================
@@ -3154,7 +3909,7 @@
       </div>
       ${cards ? `<div class="dir-cards">${cards}</div>` : ''}`;
 
-      const accts = sortNewestFirst(state.data.bankAccounts || [], 'CreatedDate', 'BankAccountId').reverse(); // accounts in the order they were added
+      const accts = sortNewestFirst(state.data.bankAccounts || [], 'CreatedDate', 'BankAccountId'); // newest first
       const acctRows = accts.map(a => {
         const rowJson = JSON.stringify(a).replace(/'/g, '&#39;');
         return [escapeHtml(a.AccountName), escapeHtml(a.BankName), escapeHtml(a.AccountNo), badge(a.Status), escapeHtml(a.BankAccountId),
@@ -3220,4 +3975,5 @@
     const hadCache = loadFromCache_();
     loadData(); // Always fetch fresh data from server too
   </script>
+  <?!= include('Contracts_Module') ?>
 </html>
