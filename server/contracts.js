@@ -210,7 +210,7 @@ function groupByContract(list) {
 function alertFor(budgetUsed, profit) {
   if (budgetUsed > 1) return 'OVER BUDGET';
   if (budgetUsed > 0.9) return 'Near budget limit';
-  if (profit < 0) return 'Costs exceed billing';
+  if (profit < 0) return 'Costs exceed contract value';
   return 'OK';
 }
 
@@ -229,7 +229,9 @@ function computeSummary(data, itcClaimable) {
     const labourCost = sum(L, r => r.Total);
     const otherCost = sum(X, r => r.Taxable) + (itc === 'No' ? sum(X, r => r.GstAmount) : 0);
     const totalCost = materialCost + labourCost + otherCost;
-    const profit = billed - totalCost;
+    // Profit is measured against the CONTRACT (work order) value, not against bills raised or money received,
+    // so a contract with expenses but no bill yet no longer shows a loss. Billing / receipts are tracked separately.
+    const profit = c.ContractValue - totalCost;
     const budget = c.BudgetMaterial + c.BudgetLabour + c.BudgetOther;
     const budgetUsed = budget === 0 ? 0 : totalCost / budget;
     const gstCollected = sum(B, r => r.GstAmount);
@@ -241,7 +243,7 @@ function computeSummary(data, itcClaimable) {
       NetPayable: netPayable, Received: received, Outstanding: netPayable - received,
       RetentionHeld: sum(B, r => r.Retention),
       MaterialCost: materialCost, LabourCost: labourCost, OtherCost: otherCost, TotalCost: totalCost,
-      Profit: profit, ProfitMargin: billed === 0 ? 0 : profit / billed,
+      Profit: profit, ProfitMargin: c.ContractValue === 0 ? 0 : profit / c.ContractValue,
       Budget: budget, BudgetUsed: budgetUsed,
       GstCollected: gstCollected, GstPaid: gstPaid,
       NetGstPayable: gstCollected - (itc === 'Yes' ? gstPaid : 0),
@@ -256,7 +258,7 @@ function computeSummary(data, itcClaimable) {
     Budget: t('Budget'), GstCollected: t('GstCollected'), GstPaid: t('GstPaid'), NetGstPayable: t('NetGstPayable')
   };
   totals.BilledPct = totals.ContractValue === 0 ? 0 : totals.Billed / totals.ContractValue;
-  totals.ProfitMargin = totals.Billed === 0 ? 0 : totals.Profit / totals.Billed;
+  totals.ProfitMargin = totals.ContractValue === 0 ? 0 : totals.Profit / totals.ContractValue;
   totals.BudgetUsed = totals.Budget === 0 ? 0 : totals.TotalCost / totals.Budget;
   return { rows, totals, itcClaimable: itc };
 }

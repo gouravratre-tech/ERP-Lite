@@ -1,0 +1,73 @@
+diff --git a/server/contracts.js b/server/contracts.js
+index b7288d2..239cc5d 100644
+--- a/server/contracts.js
++++ b/server/contracts.js
+@@ -210,7 +210,7 @@ function groupByContract(list) {
+ function alertFor(budgetUsed, profit) {
+   if (budgetUsed > 1) return 'OVER BUDGET';
+   if (budgetUsed > 0.9) return 'Near budget limit';
+-  if (profit < 0) return 'Costs exceed billing';
++  if (profit < 0) return 'Costs exceed contract value';
+   return 'OK';
+ }
+ 
+@@ -229,7 +229,9 @@ function computeSummary(data, itcClaimable) {
+     const labourCost = sum(L, r => r.Total);
+     const otherCost = sum(X, r => r.Taxable) + (itc === 'No' ? sum(X, r => r.GstAmount) : 0);
+     const totalCost = materialCost + labourCost + otherCost;
+-    const profit = billed - totalCost;
++    // Profit is measured against the CONTRACT (work order) value, not against bills raised or money received,
++    // so a contract with expenses but no bill yet no longer shows a loss. Billing / receipts are tracked separately.
++    const profit = c.ContractValue - totalCost;
+     const budget = c.BudgetMaterial + c.BudgetLabour + c.BudgetOther;
+     const budgetUsed = budget === 0 ? 0 : totalCost / budget;
+     const gstCollected = sum(B, r => r.GstAmount);
+@@ -241,7 +243,7 @@ function computeSummary(data, itcClaimable) {
+       NetPayable: netPayable, Received: received, Outstanding: netPayable - received,
+       RetentionHeld: sum(B, r => r.Retention),
+       MaterialCost: materialCost, LabourCost: labourCost, OtherCost: otherCost, TotalCost: totalCost,
+-      Profit: profit, ProfitMargin: billed === 0 ? 0 : profit / billed,
++      Profit: profit, ProfitMargin: c.ContractValue === 0 ? 0 : profit / c.ContractValue,
+       Budget: budget, BudgetUsed: budgetUsed,
+       GstCollected: gstCollected, GstPaid: gstPaid,
+       NetGstPayable: gstCollected - (itc === 'Yes' ? gstPaid : 0),
+@@ -256,7 +258,7 @@ function computeSummary(data, itcClaimable) {
+     Budget: t('Budget'), GstCollected: t('GstCollected'), GstPaid: t('GstPaid'), NetGstPayable: t('NetGstPayable')
+   };
+   totals.BilledPct = totals.ContractValue === 0 ? 0 : totals.Billed / totals.ContractValue;
+-  totals.ProfitMargin = totals.Billed === 0 ? 0 : totals.Profit / totals.Billed;
++  totals.ProfitMargin = totals.ContractValue === 0 ? 0 : totals.Profit / totals.ContractValue;
+   totals.BudgetUsed = totals.Budget === 0 ? 0 : totals.TotalCost / totals.Budget;
+   return { rows, totals, itcClaimable: itc };
+ }
+diff --git a/src-partials/Contracts_Module.html b/src-partials/Contracts_Module.html
+index ca24d09..4d9107f 100644
+--- a/src-partials/Contracts_Module.html
++++ b/src-partials/Contracts_Module.html
+@@ -334,7 +334,7 @@
+     { k: 'Received', l: 'Received (₹)', t: 'money' }, { k: 'Outstanding', l: 'Outstanding from Client (₹)', t: 'money' },
+     { k: 'RetentionHeld', l: 'Retention Held (₹)', t: 'money' }, { k: 'MaterialCost', l: 'Material Cost (₹)', t: 'money' },
+     { k: 'LabourCost', l: 'Labour Cost (₹)', t: 'money' }, { k: 'OtherCost', l: 'Other Expenses (₹)', t: 'money' },
+-    { k: 'TotalCost', l: 'Total Cost (₹)', t: 'money' }, { k: 'Profit', l: 'Profit so far (₹)', t: 'money' },
++    { k: 'TotalCost', l: 'Total Cost (₹)', t: 'money' }, { k: 'Profit', l: 'Profit (Contract Value − Total Cost) (₹)', t: 'money' },
+     { k: 'ProfitMargin', l: 'Profit Margin', t: 'frac' }, { k: 'Budget', l: 'Budgeted Cost (₹)', t: 'money' },
+     { k: 'BudgetUsed', l: 'Cost as % of Budget', t: 'frac' }, { k: 'GstCollected', l: 'GST Collected (₹)', t: 'money' },
+     { k: 'GstPaid', l: 'GST Paid on Purchases (₹)', t: 'money' }, { k: 'NetGstPayable', l: 'Net GST Payable (₹)', t: 'money' },
+@@ -357,7 +357,7 @@
+       kpi('Received', rupee(T.Received), 'Net payable ₹ ' + money(T.NetPayable), 'paymentsIn', 'green'),
+       kpi('Outstanding from Client', rupee(T.Outstanding), 'Retention held ₹ ' + money(T.RetentionHeld), 'ledger', 'orange', signCls(T.Outstanding)),
+       kpi('Total Cost', rupee(T.TotalCost), 'Budget ₹ ' + money(T.Budget) + ' · used ' + pctF(T.BudgetUsed), 'expensesOut', 'orange'),
+-      kpi('Profit so far', rupee(T.Profit), 'Margin ' + pctF(T.ProfitMargin) + ' on billing', 'chart', 'green', signCls(T.Profit)),
++      kpi('Profit (contract value − cost)', rupee(T.Profit), 'Margin ' + pctF(T.ProfitMargin) + ' on contract value', 'chart', 'green', signCls(T.Profit)),
+       kpi('Net GST Payable', rupee(T.NetGstPayable), 'Collected ₹ ' + money(T.GstCollected) + ' · paid ₹ ' + money(T.GstPaid), 'gst', 'violet')
+     ].join('');
+ 
+@@ -399,7 +399,7 @@
+             <option value="Yes" ${S.itcClaimable === 'Yes' ? 'selected' : ''}>Yes</option><option value="No" ${S.itcClaimable === 'No' ? 'selected' : ''}>No</option></select>
+         </div>
+         <p class="status" style="margin-top:-2px;"><b>Yes</b>: costs exclude GST and Net GST = collected − paid. &nbsp;<b>No</b>: purchase GST is added to cost.
+-          Alerts: <b>Over budget</b> above 100% of budget, <b>Near budget limit</b> above 90%, <b>Costs exceed billing</b> when profit is negative.</p>
++          Alerts: <b>Over budget</b> above 100% of budget, <b>Near budget limit</b> above 90%, <b>Costs exceed contract value</b> when profit is negative.</p>
+         <div class="table-wrap"><table><thead><tr><th style="width:38px;cursor:default;">#</th>${SUMMARY_COLS.map(c => `<th style="cursor:default;">${esc(c.l)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${foot}</table></div>
+       </div>`;
+   }
